@@ -1,4 +1,5 @@
 /** Sub2API account operations and group-scoped model registration for a local Host. */
+import { randomUUID } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { CredentialKey } from '@deepseek-ai/dsh-credentials'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -18,7 +19,14 @@ import { RegistrationFlow, registrationOptions } from './registration.ts'
 import type { RegistrationId, RegistrationInput, RegistrationOptions } from './types.ts'
 import { modelProtocol, protocolBaseURL } from './model-protocol.ts'
 import { accountModelProvider } from './model-provider.ts'
-import { platformModelsResponse as modelsResponse, withModelCapabilities, type PlatformModelCatalog as ModelCatalog } from './model-capabilities.ts'
+import { antigravityBase, enrichModelCatalog, platformModelsResponse as modelsResponse, withModelCapabilities, type PlatformModelCatalog as ModelCatalog } from './model-capabilities.ts'
+import { geminiTokenCounter } from './gemini-count.ts'
+import { migrateModelOverrides } from './model-migration.ts'
+import { isVideoCatalogEntry, isVideoModel } from './media-models.ts'
+import { storedMediaTask } from './media-tasks.ts'
+import { Sub2apiMedia } from './media-service.ts'
+export { Sub2apiMedia } from './media-service.ts'
+import type { MediaTask } from './platform-types.ts'
 import { effectiveContextWindow, modelLimitsSchema, parseModelLimits } from './model-limits.ts'
 import { usagePage, usageParameters } from './usage.ts'
 import { detectGateway, gatewayEndpoints, type GatewayRoute } from './gateways.ts'
@@ -32,12 +40,16 @@ import type { CheckoutView, GatewayEndpoint, GatewayId, GatewayView, ImageReques
 import type { AccountConnectionView, AccountFailure, AccountView, ModelLimits, ModelProtocolChoice, ModelTransport, Sub2apiGroupId, Sub2apiUserId, UsageQuery, UsageResult } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
-  interface Context { sub2apiAccount: Sub2apiAccount }
+  interface Context {
+    sub2apiAccount: Sub2apiAccount
+    /** Recoverable image and video tasks owned by the signed-in desktop grant. */
+    sub2apiMedia: Sub2apiMedia
+  }
 }
 
 const RECORD = brandString<CredentialKey>('sub2api-account/desktop')
 const CONNECTION_RECORD = brandString<CredentialKey>('sub2api-account/connection')
-const storedConnection = z.object({ issuer: z.string(), origin: z.string().nullable() })
+const storedConnection = z.object({ issuer: z.string(), origin: z.string().nullable(), deviceId: z.string().min(1).max(64).optional() })
 const protocolSchema = z.enum(['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai'])
 const transportSchema = z.enum(['sse', 'websocket'])
 const storedSession = z.object({
@@ -47,6 +59,7 @@ const storedSession = z.object({
   modelTransportOverrides: z.record(z.string(), z.record(z.string(), transportSchema)).optional(),
   modelLimits: modelLimitsSchema.optional(),
   modelLimitOverrides: z.record(z.string(), z.record(z.string(), modelLimitsSchema)).optional(),
+  mediaTasks: z.array(storedMediaTask).optional(),
   gatewayOrigin: z.string().optional(), gatewayInsecureAllowed: z.boolean().optional(),
 })
 type StoredSession = z.infer<typeof storedSession>
@@ -82,6 +95,8 @@ export class Sub2apiAccount extends TypertRemoteService {
   private readonly issuer: string
   private readonly accountOrigins: readonly string[]
   private accountOrigin: string | null = null
+  private deviceId: string | undefined
+  private desktopCatalogUnsupported = false
   private connectionChanging = false
   private readonly defaultModelLimits: ModelLimits
   private readonly lifetime = new AbortController()
@@ -126,8 +141,25 @@ export class Sub2apiAccount extends TypertRemoteService {
     this.view = { productName: this.options.productName, platformOrigin: this.issuer, connection: this.connectionView(), status: 'signed-out', authorizationUrl: null,
       profile: null, groups: [], selectedGroup: null, models: [], modelProtocols: [],
       imageUploadLimits: { maxCount: this.options.imageReferenceMaxCount, maxBytes: this.options.imageReferenceLimitBytes },
+      mediaPollIntervalMs: this.options.mediaPollIntervalMs,
       modelLimits: this.defaultModelLimits, modelLimitOverrides: {}, balanceStale: false, usage: null, usageError: null, error: null }
     this.responses = new ResponsesTransport(this.options, this.lifetime.signal)
+    new Sub2apiMedia(ctx, {
+      owner: () => this.mediaOwner(), group: id => this.view.groups.find(group => group.id === id),
+      run: (operation, mutation) => this.feature(operation, mutation),
+      gateway: async (group, owner) => {
+        const { client } = await this.gatewayRoute(group)
+        const token = await this.key(group)
+        if (this.mediaOwner() !== owner) throw new AccountError('authorization')
+        return { client, token }
+      },
+      videoModels: async (group, signal) => {
+        const catalog = await this.groupCatalogOnly(group, signal)
+        return catalog.filter(isVideoCatalogEntry).map(model => model.id)
+      },
+      receipts: (owner, change) => this.mediaReceipts(owner, change), uploadLimits: this.view.imageUploadLimits,
+      timeoutMs: this.options.imageTimeoutMs, responseBytes: this.options.imageResponseLimitBytes,
+    })
     this.adapter = new PiAiAdapter({
       profiles: () => this.profiles,
       responsesFetch: (request, reportFailure) => this.responses.fetchFor(request.baseURL, request.sessionId, reportFailure,
@@ -172,6 +204,7 @@ export class Sub2apiAccount extends TypertRemoteService {
       const selected = parse(storedConnection, connection.payload)
       if (selected.issuer === this.issuer) {
         this.accountOrigin = selected.origin
+        this.deviceId = selected.deviceId
         this.http = this.accountClient()
         this.publish({ connection: this.connectionView() })
       }
@@ -212,9 +245,12 @@ export class Sub2apiAccount extends TypertRemoteService {
       if (origin !== null && !this.accountOrigins.includes(origin)) throw new AccountError('account-line-unavailable')
       this.connectionChanging = true
       try {
+        const deviceId = this.deviceId ?? randomUUID()
         await this.storage(() => this.ctx.credentials.modifyRecord(CONNECTION_RECORD, () => Promise.resolve({
-          kind: 'grant', payload: { issuer: this.issuer, origin },
+          kind: 'grant', payload: { issuer: this.issuer, origin, deviceId },
         })))
+        this.deviceId = deviceId
+        this.desktopCatalogUnsupported = false
         this.accountOrigin = origin
         this.http = this.accountClient()
         this.publish({ connection: this.connectionView(), error: null })
@@ -265,11 +301,15 @@ export class Sub2apiAccount extends TypertRemoteService {
     this.catalog = []
     this.profiles = new Map()
     this.registration?.replace([])
+    this.publish({ models: [], modelProtocols: [] })
+  }
+
+  private clearRoutes(): void {
     this.leases.clear()
     this.leaseFlights.clear()
     this.modelGateways.clear()
     this.gatewayFlights.clear()
-    this.publish({ models: [], modelProtocols: [] })
+    this.clearModels()
   }
 
   private async save(session: StoredSession): Promise<void> {
@@ -301,13 +341,40 @@ export class Sub2apiAccount extends TypertRemoteService {
     }))
   }
 
+  private mediaOwner(): string | undefined {
+    return this.session && `${this.revision}/${this.session.clientId}`
+  }
+
+  private async mediaReceipts(owner: string, change?: (tasks: MediaTask[]) => MediaTask[]): Promise<MediaTask[]> {
+    const read = (record: Awaited<ReturnType<Context['credentials']['readRecord']>>) => {
+      if (record?.kind !== 'grant' || this.mediaOwner() !== owner) throw new AccountError('authorization')
+      const session = parse(storedRecord, record.payload)
+      if ('signedOut' in session || session.clientId !== this.session?.clientId || session.issuer !== this.issuer) throw new AccountError('authorization')
+      return session
+    }
+    const tasks = (session: StoredSession) => (session.mediaTasks ?? []).map(task => ({
+      ...task, groupId: task.groupId as Sub2apiGroupId, key: task.key as MediaTask['key'],
+    }))
+    const record = await this.storage(() => change === undefined ? this.ctx.credentials.readRecord(RECORD)
+      : this.ctx.credentials.modifyRecord(RECORD, (previous) => {
+        const session = read(previous)
+        return Promise.resolve({ kind: 'grant', payload: { ...session, mediaTasks: change(tasks(session)).map(task => ({ ...task })) } })
+      }))
+    return tasks(read(record))
+  }
+
   private async invalidate(current: StoredSession): Promise<void> {
     if (this.session?.clientId !== current.clientId) return
     this.revision++
     this.session = undefined
-    this.clearModels()
+    this.clearRoutes()
     this.publish({ status: 'signed-out', profile: null, groups: [], selectedGroup: null, usage: null, usageError: null, error: 'authorization' })
     await this.clearRecord(current.clientId)
+    try {
+      await this.http.request('/api/v1/desktop/oauth/revoke', {
+        body: new URLSearchParams({ client_id: current.clientId, token: current.refreshToken }), empty: true,
+      })
+    } catch (_revocationError) { /* Server rejection already invalidated the session; remote cleanup is best-effort. */ }
   }
 
   private async access(): Promise<string> {
@@ -389,11 +456,22 @@ export class Sub2apiAccount extends TypertRemoteService {
     const groupId = this.view.selectedGroup
     if (provider === undefined || groupId === null) { this.clearModels(); return }
     const { client: gateway, catalog } = await this.modelCatalog(groupId, cached)
-    const result = { data: catalog }
+    const result = { data: catalog.filter(model => !isVideoCatalogEntry(model)) }
     if (revision !== this.revision || selectionRevision !== this.selectionRevision || provider !== this.provider()) return
     const firstModel = result.data[0]
-    if (firstModel === undefined) { this.clearModels(); throw new AccountError('no-models') }
+    if (firstModel === undefined) {
+      this.clearModels()
+      if (!catalog.length) throw new AccountError('no-models')
+      return
+    }
     const group = this.view.groups.find(value => value.id === this.view.selectedGroup)
+    const defaults = this.ctx.get('agentDefaultModel')
+    const current = defaults?.currentSelection()
+    const managed = group !== undefined && ['antigravity', 'gemini', 'composite'].includes(group.platform)
+    if (managed) {
+      await this.migrateCatalogSettings(groupId, result.data, current?.provider === provider ? current.model : undefined)
+      if (revision !== this.revision || selectionRevision !== this.selectionRevision) return
+    }
     const overrides = this.session?.protocolOverrides?.[this.view.selectedGroup ?? '']
     const protocols = result.data.map((model) => {
       const choice: ModelProtocolChoice = overrides !== undefined && Object.hasOwn(overrides, model.id)
@@ -415,26 +493,63 @@ export class Sub2apiAccount extends TypertRemoteService {
         const maxTokens = Math.min(model.max_output_tokens ?? limits.maxOutputTokens, Math.max(1, contextWindow - 1))
         const manual = override ?? defaults
         return { id: model.id, api: effective, baseURL: protocolBaseURL(inferenceOrigin, effective),
-          input: ['text', 'image'], contextWindow: manual ? effectiveContextWindow(manual) : contextWindow,
+          input: ['text'], contextWindow: manual ? effectiveContextWindow(manual) : contextWindow,
           maxTokens: manual?.maxOutputTokens ?? maxTokens }
       }),
     } })
+    if (revision !== this.revision || selectionRevision !== this.selectionRevision || provider !== this.provider()) return
     this.catalog = result.data
-    this.profiles = new Map([...profiles].map(([id, profile]) => [id, withModelCapabilities(profile, result.data)]))
+    this.profiles = new Map([...profiles].map(([id, profile]) => [id, {
+      ...withModelCapabilities(profile, result.data, group?.platform),
+      ...(this.options.geminiCountTokensRatio > 0 && {
+        countGoogleInputTokens: geminiTokenCounter(gateway, this.options.geminiCountTokensRatio, this.options.connectionProbeTimeoutMs),
+      }),
+    }]))
     if (this.registration === undefined) this.registration = this.owner.llm.registerAdapter([provider], this.adapter)
     else this.registration.replace([provider])
     this.ctx.emit('llm/models-updated', provider)
-    const defaults = this.ctx.get('agentDefaultModel')
     if (defaults !== undefined) {
       const current = defaults.currentSelection()
       if (current.provider !== provider || !result.data.some(model => model.id === current.model)) {
-        await defaults.saveSelection({ provider, model: firstModel.id })
+        const migrated = current.provider === provider && managed
+          ? antigravityBase(current.model, result.data) : undefined
+        const supported = migrated ? (await this.adapter.resolveModel(provider, migrated)).reasoning?.efforts : undefined
+        const tier = current.model.split('-').at(-1)
+        const effort = supported?.find(item => item.id === current.reasoningEffort) ?? supported?.find(item => item.id === tier)
+        if (revision !== this.revision || selectionRevision !== this.selectionRevision) return
+        await defaults.saveSelection({ provider, model: migrated ?? firstModel.id, ...(effort && { reasoningEffort: effort.id }) })
       }
     }
     if (revision === this.revision && selectionRevision === this.selectionRevision && provider === this.provider()) {
       this.publish({ models: result.data.map(model => model.id),
         modelProtocols: protocols.map(({ source, choice, effective }) => ({ model: source.id, choice, effective,
           transport: effective === 'openai-responses' ? this.modelTransport(source.id) : null })) })
+    }
+  }
+
+  private async migrateCatalogSettings(groupId: Sub2apiGroupId, catalog: ModelCatalog, preferred: string | undefined): Promise<void> {
+    const current = this.session
+    if (current === undefined) throw new AccountError('authorization')
+    const change = (latest: StoredSession): StoredSession => {
+      const protocolOverrides = migrateModelOverrides(latest.protocolOverrides, groupId, catalog, preferred)
+      const modelTransportOverrides = migrateModelOverrides(latest.modelTransportOverrides, groupId, catalog, preferred)
+      const modelLimitOverrides = migrateModelOverrides(latest.modelLimitOverrides, groupId, catalog, preferred)
+      return protocolOverrides === latest.protocolOverrides && modelTransportOverrides === latest.modelTransportOverrides
+        && modelLimitOverrides === latest.modelLimitOverrides ? latest
+        : { ...latest, protocolOverrides, modelTransportOverrides, modelLimitOverrides }
+    }
+    if (change(current) === current) return
+    const revision = this.revision
+    const selectionRevision = this.selectionRevision
+    const record = await this.storage(() => this.ctx.credentials.modifyRecord(RECORD, (previous) => {
+      if (previous?.kind !== 'grant' || revision !== this.revision) throw new AccountError('authorization')
+      const latest = parse(storedSession, previous.payload)
+      if (latest.clientId !== current.clientId || latest.issuer !== current.issuer) throw new AccountError('authorization')
+      if (selectionRevision !== this.selectionRevision || latest.groupId !== groupId) throw new AccountError('busy')
+      return Promise.resolve({ kind: 'grant', payload: change(latest) })
+    }))
+    if (revision === this.revision && selectionRevision === this.selectionRevision && record?.kind === 'grant') {
+      this.session = parse(storedSession, record.payload)
     }
   }
 
@@ -476,7 +591,8 @@ export class Sub2apiAccount extends TypertRemoteService {
     const usage = usageResult.status === 'fulfilled' ? usageResult.value : undefined
     if (revision !== this.revision || selectionRevision !== this.selectionRevision) return
     const visible = groups.map(group => ({ id: String(group.id) as Sub2apiGroupId, name: group.name, platform: group.platform,
-      imageGeneration: group.allow_image_generation === true }))
+      imageGeneration: group.allow_image_generation === true && group.platform !== 'minimax',
+      videoGeneration: group.allow_image_generation === true && (group.platform === 'minimax' || group.platform === 'composite') }))
     const selected = visible.find(group => group.id === this.session?.groupId)?.id ?? visible[0]?.id ?? null
     this.publish({ status: 'signed-in', error: null, balanceStale: false,
       profile: { id: String(profile.id) as Sub2apiUserId,
@@ -641,7 +757,8 @@ export class Sub2apiAccount extends TypertRemoteService {
   private gatewayView(endpoints: readonly GatewayEndpoint[]): GatewayView {
     const selected = this.session?.gatewayOrigin as GatewayId | undefined
     const group = this.view.selectedGroup
-    const active = (group === null ? undefined : this.modelGateways.get(group)?.origin) as GatewayId | undefined
+    const current = group === null ? undefined : this.modelGateways.get(group) ?? this.modelGateways.values().next().value
+    const active = current?.origin as GatewayId | undefined
     return { endpoints, selected: selected ?? null, active: active ?? null }
   }
 
@@ -654,14 +771,23 @@ export class Sub2apiAccount extends TypertRemoteService {
       if (chosen.insecure && chosen.origin !== this.issuer && this.session.gatewayInsecureAllowed !== true) throw new AccountError('insecure-gateway')
       return { client: new PlatformClient(chosen.origin, this.options.requestTimeoutMs, this.lifetime.signal) }
     }
-    const cached = this.modelGateways.get(groupId)
-    if (cached !== undefined && endpoints.some(endpoint => endpoint.origin === cached.origin)) return { client: cached }
+    const cached = this.modelGateways.get(groupId) ?? this.modelGateways.values().next().value
+    if (cached !== undefined && endpoints.some(endpoint => endpoint.origin === cached.origin)) {
+      this.modelGateways.set(groupId, cached)
+      return { client: cached }
+    }
+    const origins = endpoints.filter(endpoint => !endpoint.insecure || this.options.allowLoopbackHttp
+      && ['127.0.0.1', '[::1]'].includes(new URL(endpoint.origin).hostname)).map(endpoint => endpoint.origin)
+    const singleOrigin = origins.length === 1 ? origins[0] : undefined
+    if (singleOrigin !== undefined && !this.desktopCatalogUnsupported) {
+      const client = new PlatformClient(singleOrigin, this.options.requestTimeoutMs, this.lifetime.signal)
+      this.modelGateways.set(groupId, client)
+      return { client }
+    }
     const pending = this.gatewayFlights.get(groupId)
     if (pending !== undefined) return pending
     const revision = this.revision
     const selectionRevision = this.selectionRevision
-    const origins = endpoints.filter(endpoint => !endpoint.insecure || this.options.allowLoopbackHttp
-      && ['127.0.0.1', '[::1]'].includes(new URL(endpoint.origin).hostname)).map(endpoint => endpoint.origin)
     const flight = this.track((async () => {
       const route = await detectGateway(origins, await this.key(groupId), this.options.connectionProbeTimeoutMs,
         this.lifetime.signal, this.options.requestTimeoutMs)
@@ -673,15 +799,41 @@ export class Sub2apiAccount extends TypertRemoteService {
     try { return await flight } finally { if (this.gatewayFlights.get(groupId) === flight) this.gatewayFlights.delete(groupId) }
   }
 
+  private async desktopGroupCatalog(groupId: Sub2apiGroupId, signal?: AbortSignal): Promise<ModelCatalog | undefined> {
+    if (this.desktopCatalogUnsupported || this.session?.gatewayOrigin !== undefined) return undefined
+    try {
+      const path = `/api/v1/desktop/groups/${groupId}/models`
+      const listed = parse(modelsResponse, await this.authenticated(path, undefined, signal)).data
+      return await enrichModelCatalog(listed, () => this.authenticated(`${path}?client_version=0.172.0`, undefined, signal,
+        { timeoutMs: this.options.connectionProbeTimeoutMs }), signal)
+    } catch (error) {
+      if (error instanceof AccountError && error.code === 'unavailable') {
+        this.desktopCatalogUnsupported = true
+        return undefined
+      }
+      throw error
+    }
+  }
+
+  private async groupCatalogOnly(groupId: Sub2apiGroupId, signal?: AbortSignal): Promise<ModelCatalog> {
+    return (await this.desktopGroupCatalog(groupId, signal)) ?? (await this.modelCatalog(groupId, undefined, signal)).catalog
+  }
+
   private async modelCatalog(groupId: Sub2apiGroupId, cached?: ModelCatalog,
     signal?: AbortSignal): Promise<{ client: PlatformClient; catalog: ModelCatalog }> {
     const revision = this.revision
     const selectionRevision = this.selectionRevision
+    const preloaded = cached ?? await this.desktopGroupCatalog(groupId, signal)
     const route = await this.gatewayRoute(groupId)
     try {
-      const catalog = cached ?? route.catalog ?? parse(modelsResponse, await route.client.request('/v1/models', {
-        token: await this.key(groupId), ...signal === undefined ? {} : { signal },
-      })).data
+      const catalog = preloaded ?? await (async () => {
+        const listed = route.catalog ?? parse(modelsResponse, await route.client.request('/v1/models', {
+          token: await this.key(groupId), ...signal === undefined ? {} : { signal },
+        })).data
+        return await enrichModelCatalog(listed, async () => route.client.request('/v1/models?client_version=0.172.0', {
+          token: await this.key(groupId), timeoutMs: this.options.connectionProbeTimeoutMs, ...(signal && { signal }),
+        }), signal)
+      })()
       if (revision !== this.revision || selectionRevision !== this.selectionRevision) throw new AccountError('busy')
       this.modelGateways.set(groupId, route.client)
       return { client: route.client, catalog }
@@ -726,6 +878,8 @@ export class Sub2apiAccount extends TypertRemoteService {
       }))
       if (record?.kind !== 'grant' || revision !== this.revision || selectionRevision !== this.selectionRevision) throw new AccountError('busy')
       this.session = parse(storedSession, record.payload)
+      this.modelGateways.clear()
+      this.gatewayFlights.clear()
       this.clearModels()
       await this.loadModels()
       this.publish({ error: null })
@@ -742,8 +896,8 @@ export class Sub2apiAccount extends TypertRemoteService {
   getImageModels(groupId: Sub2apiGroupId, signal?: AbortSignal): Promise<PlatformResult<readonly string[]>> {
     return this.feature(async () => {
       if (!this.view.groups.some(group => group.id === groupId && group.imageGeneration)) throw new AccountError('unavailable')
-      const { catalog } = await this.modelCatalog(groupId, undefined, signal)
-      return [...new Set(catalog.map(model => model.id))]
+      const catalog = await this.groupCatalogOnly(groupId, signal)
+      return [...new Set(catalog.filter(model => !isVideoCatalogEntry(model)).map(model => model.id))]
     })
   }
 
@@ -756,6 +910,7 @@ export class Sub2apiAccount extends TypertRemoteService {
   generateImages(input: ImageRequest, signal?: AbortSignal): Promise<PlatformResult<ImageResult>> {
     return this.feature(async () => {
       if (this.imageCreating) throw new AccountError('busy')
+      if (isVideoModel(input.model)) throw new AccountError('validation')
       const request = imageRequest(input, this.view.imageUploadLimits)
       if (!this.view.groups.some(group => group.id === input.groupId && group.imageGeneration)) throw new AccountError('unavailable')
       this.imageCreating = true
@@ -967,10 +1122,20 @@ export class Sub2apiAccount extends TypertRemoteService {
     }
   }
 
+  private async ensureDeviceId(): Promise<string> {
+    if (this.deviceId !== undefined) return this.deviceId
+    const deviceId = randomUUID()
+    await this.storage(() => this.ctx.credentials.modifyRecord(CONNECTION_RECORD, () => Promise.resolve({
+      kind: 'grant', payload: { issuer: this.issuer, origin: this.accountOrigin, deviceId },
+    })))
+    this.deviceId = deviceId
+    return deviceId
+  }
+
   private async prepareSignIn(): Promise<SignInAttempt> {
     if (this.session !== undefined || this.attempt !== undefined || this.signupBusy || this.connectionChanging) throw new AccountError('busy')
     const revision = this.revision
-    const attempt = createAttempt(this.owner, this.http, this.options, {
+    const attempt = createAttempt(this.owner, this.http, this.options, () => this.ensureDeviceId(), {
       complete: (active, code) => this.track(this.complete(active, code)),
       failed: (active, error) => { if (this.attempt === active) this.endAttempt(error) },
     })
@@ -1154,7 +1319,7 @@ export class Sub2apiAccount extends TypertRemoteService {
       await this.clearRecord(session?.clientId)
       this.session = undefined
       this.tokenFlight = undefined
-      this.clearModels()
+      this.clearRoutes()
       this.publish({ status: 'signed-out', profile: null, groups: [], selectedGroup: null, usage: null, usageError: null, error: null })
       if (session === undefined) return
       try {

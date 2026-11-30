@@ -29,7 +29,8 @@ it('reads user records and totals with identical encoded filters and no browser 
   await f.account.signInWithPassword('user@example.com', 'password')
   const result = await f.account.getUsage(query)
   expect(result).toMatchObject({ ok: true, data: { total: 21, totalPages: 2, cost: 3.75,
-    items: [{ id: '19', model: 'gpt-5', actualCost: 0.165, cacheReadTokens: 30, apiKey: 'Desktop' }] } })
+    items: [{ id: '19', model: 'gpt-5', actualCost: 0.165, cacheReadTokens: 30, apiKey: 'Desktop',
+      responseModel: 'served-model', videoCount: 1, videoDurationSeconds: 5, videoResolution: '768P' }] } })
   expect(JSON.stringify(result)).not.toMatch(/must-not-reach-client|account_id|desktop-access|short-inference-key/)
   const calls = f.requests.filter(value => value.path.startsWith('/api/v1/desktop/usage/'))
   expect(calls).toHaveLength(2)

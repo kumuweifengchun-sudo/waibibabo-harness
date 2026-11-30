@@ -154,6 +154,7 @@ flowchart LR
   pkg_sub2api_account["sub2api-account"]
   svc_sub2apiAccount["ctx.sub2apiAccount<br/>Sub2API desktop account"]
   pkg_waibibabo["waibibabo"]
+  svc_sub2apiMedia["ctx.sub2apiMedia<br/>Sub2API media tasks"]
   pkg_authorization["authorization"]
   svc_authorization["ctx.authorization<br/>Authorization flow registry"]
   pkg_client_product_analytics["client-product-analytics"]
@@ -467,6 +468,7 @@ flowchart LR
   pkg_storage_json --> svc_storage
   pkg_storage_sqlite --> svc_storage
   pkg_sub2api_account --> svc_sub2apiAccount
+  pkg_sub2api_account --> svc_sub2apiMedia
   pkg_subagent --> svc_subagents
   pkg_subagent_acp --> svc_subagents
   pkg_subagent_claude_code --> svc_subagents
@@ -617,6 +619,7 @@ flowchart LR
   svc_storage --> pkg_storage_domain
   svc_storageDomain --> pkg_workspace
   svc_sub2apiAccount --> pkg_waibibabo
+  svc_sub2apiMedia --> pkg_waibibabo
   svc_subagentModelSelection --> pkg_tool_subagent
   svc_subagents --> pkg_tool_ralph
   svc_subagents --> pkg_tool_subagent
@@ -727,6 +730,7 @@ flowchart LR
 | `ctx.credentials` | `seam` | [`credentials`](../packages/credentials/credentials) | [`credentials-local`](../packages/credentials/credentials-local) | [`api-settings-controller`](../packages/api/settings-controller), [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | Configuration carries references to secrets; providers own the values. Consumers resolve per operation, so a rotated credential reaches the very next request; the settings controller exposes value-free views and write-only storage. |
 | `ctx.deepseekAccount` | `service` | [`deepseek-account`](../packages/credentials/deepseek-account) | - | [`llm-deepseek`](../packages/llm/llm-deepseek) | - | The Host owns browser authorization and local credentials; UI consumers receive state without tokens. |
 | `ctx.sub2apiAccount` | `service` | [`sub2api-account`](../packages/credentials/sub2api-account) | - | [`waibibabo`](../packages/bundle/waibibabo) | - | The desktop Host owns platform authorization, rotating grants and group-scoped model leases; the account Remote returns display-safe state. |
+| `ctx.sub2apiMedia` | `service` | [`sub2api-account`](../packages/credentials/sub2api-account) | - | [`waibibabo`](../packages/bundle/waibibabo) | - | The image and video panels use grant-scoped receipts to resume polling through the group that submitted each task. |
 | `ctx.authorization` | `seam` | [`authorization`](../packages/credentials/authorization) | - | [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | Flows are registered by the plugin that knows how to obtain one credential and keyed by the record they write; the seam owns the conversation and the one-attempt-per-key lifecycle, never the protocol. |
 | `ctx.productAnalytics` | `service` | [`client-product-analytics`](../packages/client/product-analytics) | - | - | - | Accepts selected Desktop events, enriches available login identity, and observes live compaction under the live Host collection policy. |
 | `ctx.otel` | `service` | [`otel`](../packages/telemetry/otel) | - | [`host-product-telemetry-otel`](../packages/host/product-telemetry-otel), [`session-telemetry-otel`](../packages/session/session-telemetry-otel) | - | Product analytics and Session feedback adapters create independent reporting channels through one injected service. |

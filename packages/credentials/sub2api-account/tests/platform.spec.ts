@@ -68,7 +68,10 @@ it('keeps account grants on the main origin and switches only approved inference
   expect(await f.account.setGateway(origin as GatewayId, false)).toMatchObject({ ok: false, error: 'insecure-gateway' })
   expect(calls).toEqual([])
   expect(await f.account.setGateway(origin as GatewayId, true)).toMatchObject({ ok: true, data: { selected: origin } })
-  expect(calls).toEqual([{ path: '/v1/models', authorization: 'Bearer short-group-3' }])
+  expect(calls).toEqual([
+    { path: '/v1/models', authorization: 'Bearer short-group-3' },
+    { path: '/v1/models?client_version=0.172.0', authorization: 'Bearer short-group-3' },
+  ])
   expect((await f.account.getState()).platformOrigin).toBe(f.origin)
   expect(JSON.stringify(await f.account.getGateways())).not.toContain('desktop-access')
   f.setGateways([])
@@ -80,7 +83,8 @@ it('generates authorized images without changing the conversation group or expos
   const f = await platformFixture()
   const input = { groupId: '4' as Sub2apiGroupId, model: 'gpt-image-2', prompt: 'A blue square', count: 1, size: '1024x1024' }
   expect(await f.account.getImageModels('4' as Sub2apiGroupId)).toMatchObject({ ok: true, data: ['relay-model'] })
-  expect(f.requests.find(request => request.path === '/v1/models' && request.authorization === 'Bearer short-group-4')).toBeDefined()
+  expect(f.requests.some(request => request.path === '/api/v1/desktop/key')).toBe(false)
+  expect(f.requests.find(request => request.path === '/api/v1/desktop/groups/4/models' && request.authorization === 'Bearer desktop-access-1')).toBeDefined()
   expect(await f.account.getImageModels('3' as Sub2apiGroupId)).toMatchObject({ ok: false, error: 'unavailable' })
   expect(await f.account.generateImages({ ...input, groupId: '3' as Sub2apiGroupId })).toMatchObject({ ok: false, error: 'unavailable' })
   const result = await f.account.generateImages(input)

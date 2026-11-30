@@ -14,13 +14,13 @@
  */
 import type { Volatile } from '@deepseek-ai/cordis'
 
-import type { CacheRetention, ChatTemplateKwargValue, ModelThinkingLevel, Provider, ThinkingBudgets, Transport } from '@earendil-works/pi-ai'
+import type { AssistantMessage, CacheRetention, ChatTemplateKwargValue, Context as PiContext, ModelThinkingLevel, Provider, ThinkingBudgets, Transport } from '@earendil-works/pi-ai'
 import z from '@deepseek-ai/schemastery'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { resolveRetryPolicy, RetryPolicySchema } from '@deepseek-ai/dsh-llm'
-import type { ResolvedRetryPolicy, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
+import type { LlmFailure, ResolvedRetryPolicy, RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import {
   CACHE_CONTROL_FORMATS,
@@ -245,6 +245,13 @@ export interface ResolvedPiAiProviderProfile
    * own, so a catalog capability must not appear here.
    */
   configuredMaxTokens: ReadonlyMap<string, number>
+  /** Gateway defaults advertised for individual models on this route. */
+  modelReasoningDefaults?: ReadonlyMap<string, ModelThinkingLevel>
+  /** Reject a completed batch before dispatch or replay, using this attempt's initial and historical declarations. */
+  validateToolCalls?: (message: AssistantMessage, context: PiContext, requestedModel: string) => LlmFailure | undefined
+  /** Optional read-only preflight for the SDK's serialized Gemini input. Omit the count when unavailable. */
+  countGoogleInputTokens?: (payload: unknown, model: string, inputBudget: number,
+    key: string, signal: AbortSignal) => Promise<number | undefined>
 }
 
 /** Plugin configuration: the provider routes this instance owns. */

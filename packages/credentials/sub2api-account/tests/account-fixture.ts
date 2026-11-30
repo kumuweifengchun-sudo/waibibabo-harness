@@ -31,8 +31,9 @@ export async function accountFixture(options: {
   webSocket?: boolean
   agentLoop?: boolean
   models?: string[]
+  legacyModelsOnly?: boolean
   modelMetadata?: Readonly<Record<string, { context_window?: number; max_output_tokens?: number; supported_endpoints?: string[] }>>
-  groups?: Array<{ id: number; name: string; platform: string }>
+  groups?: Array<{ id: number; name: string; platform: string; allow_image_generation?: boolean }>
   platform?: string
   feature?: (request: IncomingMessage, response: ServerResponse, body: Buffer) => boolean | Promise<boolean> } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'waibibabo-account-'))
@@ -141,11 +142,16 @@ export async function accountFixture(options: {
         inbound_endpoint: '/v1/responses', input_tokens: 100, output_tokens: 50, cache_read_tokens: 30, cache_creation_tokens: 20,
         input_cost: 0.1, output_cost: 0.2, cache_read_cost: 0.01, cache_creation_cost: 0.02,
         total_cost: 0.33, actual_cost: 0.165, rate_multiplier: 0.5, duration_ms: 1500, first_token_ms: 250,
-        stream: true, billing_type: 0, image_count: 0, account_id: 999, upstream_secret: 'must-not-reach-client',
+        stream: true, billing_type: 0, image_count: 0, response_model: 'served-model', video_count: 1, video_duration_seconds: 5,
+        video_resolution: '768P', account_id: 999, upstream_secret: 'must-not-reach-client',
       }] })
       return
     }
     if (path === '/api/v1/desktop/key') {  response(res, { id: 19, group_id: body.group_id, key: 'short-inference-key', expires_at: new Date(Date.now() + 600000).toISOString() }); return }
+    if (!options.legacyModelsOnly && /^\/api\/v1\/desktop\/groups\/\d+\/models$/u.test(path)) {
+      response(res, { data: (options.models ?? ['relay-model']).map(id => ({ id, ...options.modelMetadata?.[id] })) }, false)
+      return
+    }
     if (path === '/v1/models') {
       response(res, { data: (options.models ?? ['relay-model']).map(id => ({ id, ...options.modelMetadata?.[id] })) }, false)
       return

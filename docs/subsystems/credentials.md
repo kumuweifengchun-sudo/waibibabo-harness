@@ -642,6 +642,47 @@ Owns account credentials, browser attempts and the model routes they authorize.
 
 Source: [`packages/credentials/sub2api-account/src/index.ts`](../../packages/credentials/sub2api-account/src/index.ts)
 
+<a id="ctxsub2apimedia--sub2apimedia"></a>
+
+### `ctx.sub2apiMedia` — `Sub2apiMedia`
+
+Only receipts issued under the current grant can be queried, including after a Host restart.
+
+```ts cordis-catalog
+/** List H3 models for the selected video group.
+ * @param group - Video-enabled group.
+ * @param signal - Client cancellation.
+ * @returns known H3 models in the group's catalog.
+ */
+@Remote videoModels(group: Sub2apiGroupId, signal?: AbortSignal): Promise<PlatformResult<readonly string[]>>
+
+/** Submit an image or video task once and retain its receipt under the current grant.
+ * @param input - Media type and generation settings.
+ * @returns the accepted task and its local persistence state.
+ */
+@Remote submit(input: MediaSubmission): Promise<PlatformResult<MediaReceipt>>
+
+/** Read task history without querying a gateway.
+ * @returns receipts retained under the current desktop grant.
+ */
+@Remote list(): Promise<PlatformResult<readonly MediaTask[]>>
+
+/** Query a retained task with its original group lease.
+ * @param key - Local receipt from this grant.
+ * @param signal - Client cancellation.
+ * @returns current gateway status and completed media URLs.
+ */
+@Remote poll(key: MediaTaskKey, signal?: AbortSignal): Promise<PlatformResult<MediaProgress>>
+
+/** Remove the local receipt. The gateway task continues independently.
+ * @param key - Local receipt to forget.
+ * @returns a success result after removal.
+ */
+@Remote forget(key: MediaTaskKey): Promise<PlatformResult<null>>
+```
+
+Source: [`packages/credentials/sub2api-account/src/media-service.ts`](../../packages/credentials/sub2api-account/src/media-service.ts)
+
 <a id="authorization-events"></a>
 
 ### `authorization/*` events

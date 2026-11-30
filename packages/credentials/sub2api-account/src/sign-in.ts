@@ -33,13 +33,15 @@ export interface SignInAttempt {
  * @param ctx - Host owning the loopback HTTP route.
  * @param http - issuer-bound HTTP client.
  * @param config - validated client identity and deadline.
+ * @param deviceId - resolves the local installation identifier used to supersede stale device grants on re-login.
  * @param actions - credential commit and sanitized failure owners.
  * @returns the private attempt; its owner closes it on success, cancellation or disposal.
  */
-export function createAttempt(ctx: Context, http: PlatformClient, config: ReturnType<typeof Config>, actions: {
-  complete: (attempt: SignInAttempt, code: string) => Promise<void>
-  failed: (attempt: SignInAttempt, error: AccountFailure) => void
-}): SignInAttempt {
+export function createAttempt(ctx: Context, http: PlatformClient, config: ReturnType<typeof Config>,
+  deviceId: () => Promise<string>, actions: {
+    complete: (attempt: SignInAttempt, code: string) => Promise<void>
+    failed: (attempt: SignInAttempt, error: AccountFailure) => void
+  }): SignInAttempt {
   const callback = new URL('/oauth/sub2api/callback', ctx.webServer.getOrigin())
   if (callback.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(callback.hostname) || !callback.port) throw new AccountError('protocol')
   const controller = new AbortController()
@@ -60,8 +62,9 @@ export function createAttempt(ctx: Context, http: PlatformClient, config: Return
       return destination.toString()
     },
     async initialize() {
+      const installationId = await deviceId()
       const client = parse(z.object({ client_id: z.string().min(1).max(2048) }), await http.request('/api/v1/desktop/oauth/register', {
-        body: { client_name: `${config.productName} · ${hostname()}`, redirect_uris: [callback.toString()], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }, signal: controller.signal,
+        body: { client_name: `${config.productName} · ${hostname()}`, device_id: installationId, redirect_uris: [callback.toString()], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }, signal: controller.signal,
       }))
       controller.signal.throwIfAborted()
       clientId = client.client_id

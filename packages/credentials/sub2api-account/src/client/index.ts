@@ -22,6 +22,7 @@ import { initialUsageState, type UsageState } from './usage-state.ts'
 import { createPlatformClient } from './platform-client.ts'
 import { ModelSection } from './ModelSection.tsx'
 import { ImagePanel, ImagePanelIcon } from './ImagePanel.tsx'
+import { VideoPanel, VideoPanelIcon } from './VideoPanel.tsx'
 import { BillingSection } from './BillingSection.tsx'
 import { InvoiceSection } from './InvoiceSection.tsx'
 export type { AccountInjected } from './AccountSection.tsx'
@@ -46,7 +47,7 @@ export function apply(ctx: Context): void {
   })
   ctx.plugin(async (owner) => {
     await owner.remote.$mount(remote)
-    owner.inject(['remote.sub2apiAccount', 'slots', 'locale', 'remoteAccess', 'fileActions'], (scope) => {
+    owner.inject(['remote.sub2apiAccount', 'remote.sub2apiMedia', 'slots', 'locale', 'remoteAccess', 'fileActions'], (scope) => {
       scope.effect(() => scope.locale.register('sub2api.account', { en, zh }), 'sub2api-account: dictionaries')
       const t = scope.locale.bind('sub2api.account')
       const account = scope.remote.sub2apiAccount
@@ -149,7 +150,7 @@ export function apply(ctx: Context): void {
           if (!disposed && view?.authorizationUrl) window.open(view.authorizationUrl, '_blank', 'noopener,noreferrer')
         },
       }
-      const platform = createPlatformClient(account, operations, scope.fileActions)
+      const platform = createPlatformClient(account, operations, scope.fileActions, scope.remote.sub2apiMedia)
       const native = platform.injected
       scope.slots.registerFactory({ name: 'sub2api.account.content', scope: 'root', locale: 'sub2api.account',
         children: { 'sub2api.account.brand': { kind: 'single', scope: 'root' } }, inject: () => operations }, AccountContent)
@@ -189,6 +190,9 @@ export function apply(ctx: Context): void {
       scope.slots.inject('main', () => scope.slots.register({ name: 'main', key: 'sub2api-images', locale: 'sub2api.account', inject: () => native }, ImagePanel))
       scope.slots.inject('sidebar.panellist', () => scope.slots.register({ name: 'sidebar.panellist', id: 'sub2api-images', order: 5,
         label: () => t('imageTitle'), locale: 'sub2api.account' }, ImagePanelIcon))
+      scope.slots.inject('main', () => scope.slots.register({ name: 'main', key: 'sub2api-videos', locale: 'sub2api.account', inject: () => native }, VideoPanel))
+      scope.slots.inject('sidebar.panellist', () => scope.slots.register({ name: 'sidebar.panellist', id: 'sub2api-videos', order: 6,
+        label: () => t('videoTitle'), locale: 'sub2api.account' }, VideoPanelIcon))
       scope.slots.inject('settings.launcher', () => scope.slots.register({ name: 'settings.launcher', locale: 'sub2api.account', inject: () => operations }, AccountLauncher))
       scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'sub2api-account.sign-in', locale: 'sub2api.account', inject: () => operations }, AccountGate))
       scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'sub2api-account.usage', locale: 'sub2api.account', inject: () => operations }, UsageOverlay))

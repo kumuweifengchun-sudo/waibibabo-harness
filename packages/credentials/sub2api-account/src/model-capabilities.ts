@@ -4,17 +4,73 @@ import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import type { Api, Model, ModelThinkingLevel, ThinkingLevelMap } from '@earendil-works/pi-ai'
 import type { ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai/config'
 import { z } from 'zod'
+import { AccountError } from './http.ts'
+import { geminiToolCallFailure, INCOMPLETE_TOOL_CALL } from './gemini-tool-calls.ts'
 
 /** Validated platform model listing, including optional gateway reasoning capabilities. */
 export const platformModelsResponse = z.object({ data: z.array(z.object({
   id: z.string().min(1), context_window: z.number().int().positive().optional(), max_output_tokens: z.number().int().positive().optional(),
   supported_endpoints: z.array(z.string()).optional(),
+  input_modalities: z.array(z.string()).optional(),
+  reasoningEffort: z.string().optional(),
   supportsReasoningEffort: z.boolean().optional(),
   reasoningEfforts: z.array(z.object({ value: z.string(), label: z.string().optional(), default: z.boolean().optional() })).optional(),
 })) })
 
 /** Parsed gateway catalog retained for protocol and capacity changes. */
 export type PlatformModelCatalog = z.infer<typeof platformModelsResponse>['data']
+
+const manifestEntry = z.object({
+  slug: z.string(), input_modalities: z.array(z.string()).nullish(),
+  supported_reasoning_levels: z.array(z.object({ effort: z.string() })).nullish(),
+  default_reasoning_level: z.string().nullish(),
+  context_window: z.number().int().positive().nullish(), max_output_tokens: z.number().int().positive().nullish(),
+})
+
+/** Supplement authorized IDs with matching Codex metadata. Older gateways may only serve the ordinary list.
+ * @param catalog - Models authorized by the group, in display order.
+ * @param fetchManifest - Authenticated request returning the optional Codex manifest JSON.
+ * @param signal - Optional caller cancellation.
+ * @returns the ordinary catalog enriched by exact slug matches.
+ */
+export async function enrichModelCatalog(catalog: PlatformModelCatalog, fetchManifest: () => Promise<unknown>,
+  signal?: AbortSignal): Promise<PlatformModelCatalog> {
+  if (!catalog.length) return catalog
+  let value: unknown
+  try {
+    value = await fetchManifest()
+  } catch (error) {
+    if (signal?.aborted || !(error instanceof AccountError) || error.code === 'authorization') throw error
+    return catalog
+  }
+  const manifest = z.object({ models: z.array(z.unknown()) }).safeParse(value)
+  if (!manifest.success) return catalog
+  const entries = new Map<string, z.infer<typeof manifestEntry>>()
+  for (const raw of manifest.data.models) {
+    const parsed = manifestEntry.safeParse(raw)
+    if (parsed.success) entries.set(parsed.data.slug, parsed.data)
+  }
+  return catalog.map((model) => {
+    const metadata = entries.get(model.id)
+    if (!metadata) return model
+    return { ...model, input_modalities: model.input_modalities ?? metadata.input_modalities ?? undefined,
+      context_window: model.context_window ?? metadata.context_window ?? undefined,
+      max_output_tokens: model.max_output_tokens ?? metadata.max_output_tokens ?? undefined,
+      reasoningEffort: model.reasoningEffort ?? metadata.default_reasoning_level ?? undefined,
+      reasoningEfforts: model.reasoningEfforts ?? metadata.supported_reasoning_levels?.map(({ effort }) => ({ value: effort })) }
+  })
+}
+
+/** Recover a retired Antigravity tier only if its exact public family is still authorized.
+ * @param previous - Model selected before the catalog refresh.
+ * @param catalog - Current group catalog.
+ * @returns the matching public ID, if present.
+ */
+export function antigravityBase(previous: string, catalog: PlatformModelCatalog): string | undefined {
+  if (!/^(?:gemini-|claude-|gpt-oss-)/u.test(previous)) return undefined
+  const base = previous.replace(/-(?:tiered-(?:minimal|low|medium|high|xhigh)|minimal|low|medium|high|xhigh|max|tiered|thinking)$/u, '')
+  return base !== previous && catalog.some(model => model.id === base) ? base : undefined
+}
 
 function nativeModel(id: string, api: Api): Model<Api> | undefined {
   const name = (id.split(/[/:]/u).at(-1) ?? id).toLowerCase().replace(/^(claude-.*)\[1m\]$/u, '$1')
@@ -31,13 +87,13 @@ function nativeModel(id: string, api: Api): Model<Api> | undefined {
   return getBuiltinModels(provider).find(model => model.id.toLowerCase() === catalogId)
 }
 
-function platformEfforts(entries: NonNullable<PlatformModelCatalog[number]['reasoningEfforts']>): ThinkingLevelMap | undefined {
+function platformEfforts(entries: NonNullable<PlatformModelCatalog[number]['reasoningEfforts']>, api: Api): ThinkingLevelMap | undefined {
   const map: ThinkingLevelMap = { off: null, minimal: null, low: null, medium: null, high: null, xhigh: null, max: null }
   const levels: readonly ModelThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
   for (const { value } of entries) {
     const normalized = value.toLowerCase()
     const level = normalized === 'none' ? 'off' : levels.find(candidate => candidate === normalized)
-    if (level !== undefined) map[level] = value
+    if (level !== undefined && !(api === 'google-generative-ai' && (level === 'xhigh' || level === 'max'))) map[level] = value
   }
   return levels.some(level => level !== 'off' && map[level] !== null) ? map : undefined
 }
@@ -56,23 +112,42 @@ function reasoningCompat(native: Model<Api>, model: Model<Api>): Model<Api>['com
 /** Enrich a group route without replacing its model ids, credentials, capacities or gateway URLs.
  * @param profile - Validated group route owned by the signed-in account.
  * @param catalog - Platform model capabilities; explicit declarations override bundled reasoning metadata.
+ * @param platform - Group platform for public Gemini model families; omitted values use only advertised and native metadata.
  * @returns a route whose model selector and request serializer use the same reasoning capabilities.
  */
-export function withModelCapabilities(profile: ResolvedPiAiProviderProfile, catalog: PlatformModelCatalog): ResolvedPiAiProviderProfile {
+export function withModelCapabilities(profile: ResolvedPiAiProviderProfile, catalog: PlatformModelCatalog,
+  platform?: string): ResolvedPiAiProviderProfile {
   const provider = profile.piProvider
   if (provider === undefined) return profile
   const entries = new Map(catalog.map(model => [model.id, model]))
+  const reasoningDefaults = new Map<string, ModelThinkingLevel>()
   const models = provider.getModels().map((model) => {
     const native = nativeModel(model.id, model.api)
     const entry = entries.get(model.id)
-    const efforts = entry?.reasoningEfforts === undefined ? undefined : platformEfforts(entry.reasoningEfforts)
+    const kimi = /^k3\.1-pro(?:-highspeed)?$/iu.test(model.id.split(/[/:]/u).at(-1) ?? '')
+    const gemini = ['antigravity', 'gemini', 'composite'].includes(platform ?? '') && /^gemini-4-(?:argon|carbon|hydrogen)$/u.test(model.id)
+    const fallback = kimi ? ['low', 'high', 'max'] : gemini ? ['low', 'medium', 'high', 'xhigh'] : undefined
+    const advertised = entry?.reasoningEfforts ?? fallback?.map(value => ({ value }))
+    const efforts = advertised && platformEfforts(advertised, model.api)
     const reasoning = entry?.supportsReasoningEffort === false ? false
-      : entry?.reasoningEfforts !== undefined ? efforts !== undefined : native?.reasoning ?? false
+      : advertised !== undefined ? efforts !== undefined : native?.reasoning ?? false
     const compat = native === undefined ? undefined : reasoningCompat(native, model)
+    const defaultEffort = entry?.reasoningEfforts?.find(option => option.default)?.value ?? entry?.reasoningEffort ?? (fallback && 'high')
+    const level = defaultEffort === 'none' ? 'off' : defaultEffort
+    const matched = efforts && (Object.keys(efforts) as ModelThinkingLevel[]).find(key => key === level && efforts[key] != null)
+    if (reasoning && matched) reasoningDefaults.set(model.id, matched)
+    const inputs = entry?.input_modalities?.length ? entry.input_modalities : native?.input
+    const input: Model<Api>['input'] = inputs?.includes('image') ? ['text', 'image'] : ['text']
     return { ...model, reasoning,
+      input,
       ...native?.thinkingLevelMap === undefined ? {} : { thinkingLevelMap: native.thinkingLevelMap },
-      ...compat === undefined ? {} : { compat },
+      ...model.api === 'anthropic-messages' && kimi ? { compat: { ...compat, forceAdaptiveThinking: true } }
+        : compat === undefined ? {} : { compat },
       ...efforts === undefined ? {} : { thinkingLevelMap: efforts } }
   })
-  return { ...profile, piProvider: { ...provider, getModels: () => models } }
+  const retryPolicy = profile.retryPolicy
+  return { ...profile, modelReasoningDefaults: reasoningDefaults, piProvider: { ...provider, getModels: () => models },
+    retryPolicy: retryPolicy.mode === 'normal'
+      ? { ...retryPolicy, retryableCodes: [...new Set([...retryPolicy.retryableCodes, INCOMPLETE_TOOL_CALL])] } : retryPolicy,
+    validateToolCalls: (response, context, model) => geminiToolCallFailure(response, context, model, platform) }
 }

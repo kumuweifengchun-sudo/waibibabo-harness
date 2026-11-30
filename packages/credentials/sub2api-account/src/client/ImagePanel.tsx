@@ -7,6 +7,7 @@ import type { ImageOutputId, Sub2apiGroupId } from '../types.ts'
 import { PlatformLogin, PlatformNotice, type PlatformProps } from './PlatformCommon.tsx'
 import css from './Platform.module.css'
 import styles from './ImagePanel.module.css'
+import { MediaTasks } from './MediaTasks.tsx'
 
 /** @param props - Icon size owned by the existing sidebar. @returns the shared generation icon. */
 export function ImagePanelIcon({ size }: PropsRuntime<'sidebar.panellist'>) { return <IconSparkleRegular size={size} /> }
@@ -22,11 +23,14 @@ function ImageContent(props: PlatformProps) {
   const account = props.useAccount(value => value.view)
   const state = props.usePlatform(value => value)
   const [enlarged, enlarge] = useState<ImageOutputId | null>(null)
+  const [background, setBackground] = useState(false)
   const { t, updateImageDraft, loadImageModels } = props
   const groups = account?.groups.filter(group => group.imageGeneration) ?? []
   const draft = state.imageDraft
   const group = groups.find(value => value.id === draft.groupId) ?? groups[0]
   const groupId = group?.id
+  const supportsTasks = props.media && (group?.platform === 'openai' || group?.platform === 'grok')
+  const asyncMode = Boolean(background && supportsTasks)
   useEffect(() => { if (groupId !== undefined) void loadImageModels(groupId) }, [groupId, loadImageModels])
   const busy = state.loading.images
   const uploading = state.loading.imageUploads
@@ -44,7 +48,10 @@ function ImageContent(props: PlatformProps) {
     <div className={styles.workspace}>
       <form className={styles.composer} aria-labelledby={formId} onSubmit={(event) => {
         event.preventDefault()
-        if (group !== undefined) void props.generate({ ...draft, groupId: group.id })
+        if (!group) return
+        const input = { ...draft, groupId: group.id }
+        if (asyncMode && props.media) void props.media.submit({ kind: 'image', input })
+        else void props.generate(input)
       }}>
         <header className={styles.sectionHead}>
           <h3 id={formId}>{t('imageSettings')}</h3>
@@ -69,9 +76,11 @@ function ImageContent(props: PlatformProps) {
           <ImageSize value={draft.size} disabled={busy} t={t} change={(size) => { updateImageDraft({ size }) }} />
         </div>
         <p className={styles.hint}>{t('imageSizeHint')}</p>
+        {supportsTasks && <label><input type="checkbox" checked={asyncMode} disabled={busy}
+          onChange={(event) => { setBackground(event.target.checked) }} /> {t('imageBackground')}</label>}
         <Button className={styles.generate} variant="primary" type="submit"
           disabled={busy || uploading || group === undefined || !draft.model.trim() || !draft.prompt.trim() || !sizeValid}>
-          {t(busy ? 'imageGeneratingAction' : 'imageGenerate')}
+          {t(busy ? (asyncMode ? 'mediaSubmitting' : 'imageGeneratingAction') : 'imageGenerate')}
         </Button>
       </form>
       <section className={styles.results} aria-labelledby={resultId}>
@@ -84,11 +93,12 @@ function ImageContent(props: PlatformProps) {
           {props.generatedImageDownloads && <ImageDownloadDirectory downloads={props.generatedImageDownloads} t={t} />}
         </header>
         <PlatformNotice t={t} loading={false} error={state.errors.images} />
+        {asyncMode && state.errors.images === 'unavailable' && <p className={css.muted}>{t('imageAsyncUnavailable')}</p>}
         {busy && images.length > 0 && <div className={styles.working} role="status">
           <IconLoadingOutlineRegular className={css.spin} size={16} /><span>{t('imageGenerating')}</span>
         </div>}
         {state.errors.images !== null && images.length > 0 && <p className={css.muted}>{t('imageRetained')}</p>}
-        {images.length === 0 ? <div className={styles.empty} role="status">
+        {images.length === 0 && asyncMode ? null : images.length === 0 ? <div className={styles.empty} role="status">
           <div className={styles.emptyIcon}>{busy ? <IconLoadingOutlineRegular className={css.spin} size={28} />
             : <IconSparkleRegular size={28} />}</div>
           <h4>{t(busy ? 'imageGeneratingAction' : 'imageEmptyTitle')}</h4>
@@ -121,6 +131,7 @@ function ImageContent(props: PlatformProps) {
             </figure>
           })}
         </div>}
+        {props.media && <MediaTasks {...props} kind="image" hideEmpty={!asyncMode} />}
       </section>
     </div>
     <Modal open={preview !== undefined} title={t('imageFullPreview')} closeLabel={t('close')} onClose={() => { enlarge(null) }}

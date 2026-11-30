@@ -156,6 +156,7 @@ flowchart LR
   pkg_sub2api_account["sub2api-account"]
   svc_sub2apiAccount["ctx.sub2apiAccount<br/>Sub2API desktop account"]
   pkg_waibibabo["waibibabo"]
+  svc_sub2apiMedia["ctx.sub2apiMedia<br/>Sub2API media tasks"]
   pkg_authorization["authorization"]
   svc_authorization["ctx.authorization<br/>Authorization flow registry"]
   pkg_client_product_analytics["client-product-analytics"]
@@ -469,6 +470,7 @@ flowchart LR
   pkg_storage_json --> svc_storage
   pkg_storage_sqlite --> svc_storage
   pkg_sub2api_account --> svc_sub2apiAccount
+  pkg_sub2api_account --> svc_sub2apiMedia
   pkg_subagent --> svc_subagents
   pkg_subagent_acp --> svc_subagents
   pkg_subagent_claude_code --> svc_subagents
@@ -619,6 +621,7 @@ flowchart LR
   svc_storage --> pkg_storage_domain
   svc_storageDomain --> pkg_workspace
   svc_sub2apiAccount --> pkg_waibibabo
+  svc_sub2apiMedia --> pkg_waibibabo
   svc_subagentModelSelection --> pkg_tool_subagent
   svc_subagents --> pkg_tool_ralph
   svc_subagents --> pkg_tool_subagent
@@ -729,6 +732,7 @@ flowchart LR
 | `ctx.credentials` | `seam` | [`credentials`](../packages/credentials/credentials) | [`credentials-local`](../packages/credentials/credentials-local) | [`api-settings-controller`](../packages/api/settings-controller), [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | 配置携带对机密信息的引用；提供方拥有实际值。消费方按操作解析，因此轮换后的凭据会在紧接着的下一次请求中生效；settings controller 提供不含实际值的视图和只写存储。 |
 | `ctx.deepseekAccount` | `service` | [`deepseek-account`](../packages/credentials/deepseek-account) | - | [`llm-deepseek`](../packages/llm/llm-deepseek) | - | Host 负责浏览器授权和本地凭证；UI 使用方只接收不含 token 的状态。 |
 | `ctx.sub2apiAccount` | `service` | [`sub2api-account`](../packages/credentials/sub2api-account) | - | [`waibibabo`](../packages/bundle/waibibabo) | - | 桌面 Host 负责平台授权、轮换凭据和按分组隔离的模型租约；账号 Remote 只返回可安全展示的状态。 |
+| `ctx.sub2apiMedia` | `service` | [`sub2api-account`](../packages/credentials/sub2api-account) | - | [`waibibabo`](../packages/bundle/waibibabo) | - | 生图与视频面板在当前桌面授权下保存任务编号，使用提交任务的分组续查状态。 |
 | `ctx.authorization` | `seam` | [`authorization`](../packages/credentials/authorization) | - | [`llm-pi-ai`](../packages/llm/llm-pi-ai) | - | flow 由知道如何取得某份凭据的插件注册，并以其写入的记录为键；seam 拥有这段对话与"每个键同时只跑一次尝试"的生命周期，而非协议本身。 |
 | `ctx.productAnalytics` | `service` | [`client-product-analytics`](../packages/client/product-analytics) | - | - | - | 根据 Host 动态采集策略接收指定桌面事件、补充可用登录身份并监听实时压缩。 |
 | `ctx.otel` | `service` | [`otel`](../packages/telemetry/otel) | - | [`host-product-telemetry-otel`](../packages/host/product-telemetry-otel), [`session-telemetry-otel`](../packages/session/session-telemetry-otel) | - | 产品埋点和 Session 反馈适配器通过同一个注入服务创建独立上报通道。 |

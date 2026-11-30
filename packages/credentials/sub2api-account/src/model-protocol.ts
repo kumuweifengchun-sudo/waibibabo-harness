@@ -1,6 +1,9 @@
 /** Deterministic protocol selection; requests never probe or retry through another API. */
 import type { ModelProtocol, ModelProtocolChoice } from './types.ts'
 
+/** Gemini family IDs may carry a gateway provider prefix. */
+export const GEMINI_MODEL = /(?:^|[/:])gemini(?:[-_.]|$)/iu
+
 function advertised(endpoint: string): ModelProtocol | undefined {
   const path = endpoint.toLowerCase().replace(/\/$/u, '')
   if (path.endsWith('/responses')) return 'openai-responses'
@@ -21,8 +24,8 @@ export function modelProtocol(model: string, platform: string, endpoints: readon
   if (choice !== 'auto') return choice
   let preferred: ModelProtocol
   if (/(?:^|[/:])claude(?:[-_.]|$)/iu.test(model)) preferred = 'anthropic-messages'
-  else if (/(?:^|[/:])gemini(?:[-_.]|$)/iu.test(model)) preferred = 'google-generative-ai'
-  else if (/(?:^|[/:])(?:deepseek|grok|qwen|glm|kimi|moonshot|minimax)(?:[-_.\/]|$)/iu.test(model)) preferred = 'openai-completions'
+  else if (GEMINI_MODEL.test(model)) preferred = 'google-generative-ai'
+  else if (/(?:^|[/:])(?:deepseek|grok|qwen|glm|kimi|moonshot|minimax)(?:[-_.\/]|$)|(?:^|[/:])k3\.1-pro(?:-highspeed)?$/iu.test(model)) preferred = 'openai-completions'
   else if (/(?:^|[/:])(?:gpt|chatgpt|codex|o[1-9])(?:[-_.]|$)/iu.test(model)) preferred = 'openai-responses'
   else if (platform === 'anthropic') preferred = 'anthropic-messages'
   else if (platform === 'gemini' || platform === 'antigravity') preferred = 'google-generative-ai'

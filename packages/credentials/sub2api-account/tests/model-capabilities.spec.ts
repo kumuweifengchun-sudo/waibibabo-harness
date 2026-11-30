@@ -39,7 +39,7 @@ describe('platform reasoning capabilities', () => {
 
   it('uses advertised gateway levels for an alias and honors explicit capability removal', async () => {
     const f = await accountFixture({ protocol: 'auto', feature: (req, res) => {
-      if (req.url !== '/v1/models') return false
+      if (req.url !== '/v1/models' && req.url !== '/api/v1/desktop/groups/3/models') return false
       res.setHeader('content-type', 'application/json')
       res.end(JSON.stringify({ data: [
         { id: 'custom-reasoning', supportsReasoningEffort: true, reasoningEfforts: [{ value: 'low' }, { value: 'xhigh' }, { value: 'future-level' }] },

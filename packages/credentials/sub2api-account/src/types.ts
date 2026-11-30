@@ -24,6 +24,7 @@ export interface RegistrationInput {
   readonly promo: string
 }
 export type { GatewayId, PaymentOrderId, PaymentChannelId, SubscriptionPlanId, InvoiceId, InvoiceFileId, ImageOutputId,
+  MediaTaskKey, MediaTask, VideoRequest, MediaSubmission, MediaReceipt, MediaProgress,
   InvoiceRequestKey, PlatformResult,
   GatewayEndpoint, GatewayView, ImageRequest, ImageReference, ImageReferenceId, ImageUploadLimits, GeneratedImage, ImageResult,
   PaymentMethod, SubscriptionPlan,
@@ -72,6 +73,8 @@ export interface AccountGroup {
   readonly name: string
   readonly platform: string
   readonly imageGeneration: boolean
+  /** Whether the group permits native MiniMax video tasks. */
+  readonly videoGeneration?: boolean
 }
 /** Authoritative account usage reported by the server. */
 export interface AccountUsage {
@@ -102,6 +105,8 @@ export interface AccountView {
   readonly modelLimits: ModelLimits
   /** Upload limits shared with the image form before it reads local files. */
   readonly imageUploadLimits: import('./platform-types.ts').ImageUploadLimits
+  /** Recommended time between read-only media task polls. */
+  readonly mediaPollIntervalMs?: number
   /** Explicit allocations for models of the currently selected group; absent entries inherit modelLimits. */
   readonly modelLimitOverrides: Readonly<Record<string, ModelLimits>>
   /** Whether the last automatic balance refresh failed; retained amounts remain visible. */
@@ -155,6 +160,10 @@ export interface UsageRecord {
   readonly cacheWrite1hTokens?: number
   readonly billingType: number
   readonly imageCount: number
+  readonly responseModel?: string
+  readonly videoCount?: number
+  readonly videoDurationSeconds?: number
+  readonly videoResolution?: string
 }
 /** One page plus totals for the entire selected date range and filters. */
 export interface UsagePage {

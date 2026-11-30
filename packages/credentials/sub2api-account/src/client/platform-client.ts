@@ -9,6 +9,14 @@ import { initialPlatformState, newInvoiceDraft, type PlatformChannel, type Platf
 import { readImageReference } from './image-reference.ts'
 
 type Outcome<T> = { readonly ok: true; readonly value: PlatformResult<T> } | { readonly ok: false }
+type MediaRemote = Context['remote']['sub2apiMedia']
+
+async function queryMedia<T>(request: Promise<Outcome<T>>): Promise<PlatformResult<T>> {
+  try {
+    const outcome = await request
+    return outcome.ok ? outcome.value : { ok: false, error: 'network' }
+  } catch { return { ok: false, error: 'network' } }
+}
 
 /** Generated operations needed by the native pages; account login remains owned by its original controller. */
 export type PlatformRemote = Pick<Context['remote']['sub2apiAccount'], 'getGateways' | 'setGateway' | 'generateImages' | 'getImageModels'
@@ -20,9 +28,10 @@ export type PlatformRemote = Pick<Context['remote']['sub2apiAccount'], 'getGatew
  * @param remote - Generated account Remote in the plugin's injected scope.
  * @param account - Account snapshot and user actions owned by the same scope.
  * @param files - Shared native/browser download service with owned cleanup.
+ * @param media - Generated media Remote when this Host supports background tasks.
  * @returns page injection plus account-reset and teardown controls.
  */
-export function createPlatformClient(remote: PlatformRemote, account: AccountInjected, files: Pick<FileActions, 'save' | 'generatedImages'>): {
+export function createPlatformClient(remote: PlatformRemote, account: AccountInjected, files: Pick<FileActions, 'save' | 'generatedImages'>, media?: MediaRemote): {
   readonly injected: PlatformInjected
   reset: () => void
   dispose: () => void
@@ -106,6 +115,33 @@ export function createPlatformClient(remote: PlatformRemote, account: AccountInj
   const updateBatch = (action: RechargeBatchAction) =>
     run('billing', () => remote.updateRechargeBatch(action), applyBatch, action.kind !== 'refresh')
   const injected: PlatformInjected = {
+    ...media && { media: {
+      load: async () => {
+        const before = new Set(state.mediaTasks.map(task => task.key))
+        await run('mediaTasks', () => media.list(), (tasks) => {
+          const added = state.mediaTasks.filter(task => !before.has(task.key) && !tasks.some(item => item.key === task.key))
+          publish({ mediaTasks: [...added, ...tasks] })
+        })
+      },
+      submit: async (submission) => {
+        if (submission.kind === 'image' && state.loading.imageUploads) return
+        await run(submission.kind === 'image' ? 'images' : 'video', () => media.submit(submission), ({ task, saved }) => {
+          publish({ mediaTasks: [task, ...state.mediaTasks.filter(item => item.key !== task.key)],
+            unsavedTasks: saved ? state.unsavedTasks : [...state.unsavedTasks, task.key] })
+        }, true)
+      },
+      poll: (key, signal) => queryMedia(media.poll(key, signal)),
+      forget: async (key) => { await run('mediaTasks', () => media.forget(key), () => {
+        publish({ mediaTasks: state.mediaTasks.filter(item => item.key !== key),
+          unsavedTasks: state.unsavedTasks.filter(item => item !== key) })
+      }) },
+      videoModels: (group, signal) => queryMedia(media.videoModels(group, signal)),
+      download: async (url, name, kind) => {
+        try { return kind === 'image' && files.generatedImages ? await files.save({ url, name }, 'download', 'generatedImages')
+          : await files.save({ url, name }, 'download') }
+        catch { return { status: 'failed' } }
+      },
+    } },
     ...files.generatedImages === undefined ? {} : { generatedImageDownloads: files.generatedImages },
     hooks: { account: account.hooks.account, platform: { getSnapshot: () => state, subscribe: (listener) => {
       listeners.add(listener); return () => { listeners.delete(listener) }

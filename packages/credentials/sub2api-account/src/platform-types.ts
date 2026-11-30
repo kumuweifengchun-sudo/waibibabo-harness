@@ -58,6 +58,38 @@ export interface ImageRequest {
 export interface GeneratedImage { readonly id: ImageOutputId; readonly source: string; readonly revisedPrompt: string | null }
 /** Native image generation output, held only in the current client's memory. */
 export interface ImageResult { readonly images: readonly GeneratedImage[] }
+
+/** Locally assigned receipt identifying a task within its desktop authorization. */
+export type MediaTaskKey = Branded<'Sub2apiMediaTaskKey'>
+/** A gateway task receipt. Only identifiers and creation metadata are retained on disk. */
+export interface MediaTask {
+  readonly key: MediaTaskKey
+  readonly id: string
+  readonly groupId: Sub2apiGroupId
+  readonly model: string
+  readonly kind: 'image' | 'video'
+  readonly createdAt: number
+}
+/** MiniMax native H3 generation parameters. Optional references are provider-accessible URLs. */
+export interface VideoRequest {
+  readonly groupId: Sub2apiGroupId
+  readonly model: string
+  readonly prompt: string
+  readonly duration: number
+  readonly resolution: string
+  readonly ratio: string
+  readonly firstFrame?: string
+  readonly lastFrame?: string
+  readonly referenceImages?: readonly string[]
+  readonly referenceVideos?: readonly string[]
+}
+/** One explicit, billable background submission. */
+export type MediaSubmission = { readonly kind: 'video'; readonly input: VideoRequest } | { readonly kind: 'image'; readonly input: ImageRequest }
+/** Restorable receipt, including a warning when only the current Host could retain it. */
+export interface MediaReceipt { readonly task: MediaTask; readonly saved: boolean }
+/** Status and validated download URLs from one authenticated poll. */
+export type MediaProgress = { readonly status: 'pending' | 'failed' | 'cancelled' }
+  | { readonly status: 'completed'; readonly urls: readonly string[] }
 /** Payment method and authoritative limits supplied by the platform. */
 export interface PaymentMethod {
   readonly splitRecharge?: boolean

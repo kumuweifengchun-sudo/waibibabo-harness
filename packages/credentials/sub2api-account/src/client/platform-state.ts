@@ -7,9 +7,10 @@ import type { CheckoutView, GatewayId, GatewayView, ImageRequest, ImageResult, I
   InvoicePage, InvoiceQuote, InvoiceRequest, InvoiceRequestKey, InvoiceView, OrderPage, OrderRequest, PaymentLaunch, PaymentOrder,
   PaymentChannelId, PaymentOrderId, PlatformPageQuery, RechargeBatch, RechargeBatchAction, RechargeBatchId, RechargeOffer, SubscriptionView } from '../platform-types.ts'
 import type { AccountInjected } from './AccountSection.tsx'
+import type { MediaProgress, MediaSubmission, MediaTask, MediaTaskKey, PlatformResult } from '../platform-types.ts'
 
 /** Independently serialized operations so a slow image does not block account queries. */
-export type PlatformChannel = 'gateways' | 'images' | 'imageModels' | 'imageUploads' | 'billing' | 'invoices'
+export type PlatformChannel = 'gateways' | 'images' | 'imageModels' | 'imageUploads' | 'billing' | 'invoices' | 'mediaTasks' | 'video'
 /** Per-image save feedback; native completion supplies the actual destination. */
 export interface ImageSaveState { readonly status: 'saving' | 'saved' | 'requested' | 'cancelled' | 'failed'; readonly path?: string }
 /** The image form may be empty until the user chooses an authorized group. */
@@ -24,6 +25,8 @@ export interface PlatformState {
   readonly imageModels: readonly string[]
   readonly imageModelsGroup: Sub2apiGroupId | null
   readonly imageSaves: Readonly<Record<string, ImageSaveState>>
+  readonly mediaTasks: readonly MediaTask[]
+  readonly unsavedTasks: readonly MediaTaskKey[]
   readonly checkout: CheckoutView | null
   readonly subscriptions: readonly SubscriptionView[]
   readonly orders: OrderPage | null
@@ -59,19 +62,29 @@ export function newInvoiceDraft(email = ''): InvoiceRequest {
 
 /** @returns empty, account-independent feature state. */
 export function initialPlatformState(): PlatformState {
-  return { loading: { gateways: false, images: false, imageModels: false, imageUploads: false, billing: false, invoices: false },
-    errors: { gateways: null, images: null, imageModels: null, imageUploads: null, billing: null, invoices: null }, gateways: null,
-    imageDraft: { groupId: null, model: '', prompt: '', count: 1, size: '', references: [] }, imageResult: null,
-    imageModels: [], imageModelsGroup: null, imageSaves: {},
-    checkout: null, subscriptions: [], orders: null, orderQuery: { page: 1, pageSize: 20, status: '' }, payment: null,
-    paymentState: null, paymentDialog: null, pendingCancellationChecks: [], orderUncertain: false,
-    rechargeOffer: null, rechargeBatches: [], rechargeBatch: null,
-    invoices: null, invoiceQuery: { page: 1, pageSize: 20, status: '' },
-    invoiceOpen: false, invoice: null, invoiceDraft: newInvoiceDraft(), quote: null, invoiceSaved: false, invoiceUncertain: false }
+  return { loading: { gateways: false, images: false, imageModels: false, imageUploads: false,
+    billing: false, invoices: false, mediaTasks: false, video: false },
+  errors: { gateways: null, images: null, imageModels: null, imageUploads: null,
+    billing: null, invoices: null, mediaTasks: null, video: null }, gateways: null,
+  imageDraft: { groupId: null, model: '', prompt: '', count: 1, size: '', references: [] }, imageResult: null,
+  imageModels: [], imageModelsGroup: null, imageSaves: {}, mediaTasks: [], unsavedTasks: [],
+  checkout: null, subscriptions: [], orders: null, orderQuery: { page: 1, pageSize: 20, status: '' }, payment: null,
+  paymentState: null, paymentDialog: null, pendingCancellationChecks: [], orderUncertain: false,
+  rechargeOffer: null, rechargeBatches: [], rechargeBatch: null,
+  invoices: null, invoiceQuery: { page: 1, pageSize: 20, status: '' },
+  invoiceOpen: false, invoice: null, invoiceDraft: newInvoiceDraft(), quote: null, invoiceSaved: false, invoiceUncertain: false }
 }
 
 /** Plain actions supplied by the apply scope to native platform pages. */
 export interface PlatformInjected {
+  readonly media?: {
+    load: () => Promise<void>
+    submit: (submission: MediaSubmission) => Promise<void>
+    poll: (key: MediaTaskKey, signal: AbortSignal) => Promise<PlatformResult<MediaProgress>>
+    forget: (key: MediaTaskKey) => Promise<void>
+    videoModels: (group: Sub2apiGroupId, signal: AbortSignal) => Promise<PlatformResult<readonly string[]>>
+    download: (url: string, name: string, kind: 'image' | 'video') => Promise<ImageSaveState>
+  }
   hooks: { account: AccountInjected['hooks']['account']; platform: HostObservable<PlatformState> }
   selectGroup: AccountInjected['selectGroup']
   setProtocol: AccountInjected['setProtocol']

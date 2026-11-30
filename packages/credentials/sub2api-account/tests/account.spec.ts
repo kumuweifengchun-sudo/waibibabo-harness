@@ -218,4 +218,41 @@ describe('Sub2API account through Loader', () => {
     expect(chunks.find(chunk => chunk.type === 'finish')).toMatchObject({ type: 'finish', reason: { kind: 'error' } })
     expect(f.requests.filter(request => request.path === '/v1/chat/completions')).toHaveLength(0)
   })
+
+  it('browses groups and media catalogs without leasing keys, reuses device_id across logins, and falls back on legacy servers', async () => {
+    const groups = [
+      { id: 15, name: 'Chat A', platform: 'openai', allow_image_generation: true },
+      { id: 41, name: 'Chat B', platform: 'anthropic', allow_image_generation: false },
+      { id: 48, name: 'Video', platform: 'minimax', allow_image_generation: true },
+    ]
+    const f = await fixture({ groups, models: ['gpt-5.1', 'MiniMax-H3'] })
+    await f.account.signInWithPassword('user@example.com', 'password')
+    await f.account.selectGroup('41' as Sub2apiGroupId)
+    expect(await f.account.getImageModels('15' as Sub2apiGroupId)).toMatchObject({ ok: true, data: ['gpt-5.1'] })
+    expect(await f.context.sub2apiMedia.videoModels('48' as Sub2apiGroupId)).toMatchObject({ ok: true, data: ['MiniMax-H3'] })
+    expect(f.requests.filter(request => request.path === '/api/v1/desktop/key')).toHaveLength(0)
+
+    const prepared = await f.context.llm.prepareCall({ provider: 'sub2api-u7-g41', model: 'gpt-5.1' })
+    for await (const _chunk of prepared.stream({ ...prepared.config, messages: [] })) { /* Drain reply. */ }
+    expect(f.requests.filter(request => request.path === '/api/v1/desktop/key').map(r => r.body.group_id)).toEqual([41])
+
+    const firstDeviceId = f.requests.find(request => request.path === '/api/v1/desktop/oauth/register')?.body.device_id
+    expect(typeof firstDeviceId).toBe('string')
+    f.rejectProfile()
+    await f.account.refresh()
+    expect(f.requests.some(request => request.path === '/api/v1/desktop/oauth/revoke')).toBe(true)
+
+    const entry = [...f.context.loader.entries()].find(value => value.options.id === 'account')!
+    await entry.update({ disabled: true })
+    await entry.update({ disabled: false })
+    await f.context.sub2apiAccount.startSignIn()
+    const registrations = f.requests.filter(request => request.path === '/api/v1/desktop/oauth/register')
+    expect(registrations).toHaveLength(2)
+    expect(registrations[1]?.body.device_id).toBe(firstDeviceId)
+
+    const legacy = await fixture({ legacyModelsOnly: true, groups: [{ id: 3, name: 'Legacy', platform: 'openai', allow_image_generation: true }] })
+    expect((await legacy.account.signInWithPassword('user@example.com', 'password')).models).toEqual(['relay-model'])
+    expect(await legacy.account.getImageModels('3' as Sub2apiGroupId)).toMatchObject({ ok: true, data: ['relay-model'] })
+    expect(legacy.requests.filter(request => request.path === '/api/v1/desktop/key')).toHaveLength(1)
+  })
 })

@@ -10,6 +10,10 @@ export interface Config {
   accountOrigins?: string[]
   /** Deadline for account metadata, model-list probes, and Responses socket handshakes and health checks, in milliseconds. */
   connectionProbeTimeoutMs?: number
+  /** Fraction of the input budget at which native Gemini requests use upstream token counting. Zero disables the check. */
+  geminiCountTokensRatio?: number
+  /** Interval between queries for an accepted media task while its panel is open. */
+  mediaPollIntervalMs?: number
   /** Default Responses transport before per-model overrides: HTTP streaming, or auto to prefer WebSocket with HTTP fallback. */
   responsesTransport?: 'auto' | 'sse'
   /** Enable automatic previous_response_id chaining only for gateways with verified incremental Responses support. */
@@ -56,6 +60,8 @@ export interface Config {
 
 /** Validated settings owned by one account plugin instance. */
 export const Config = z.object({
+  geminiCountTokensRatio: z.number().min(0).max(1).default(0.8),
+  mediaPollIntervalMs: z.number().step(1).min(100).default(3000),
   platformOrigin: z.string().required(),
   accountOrigins: z.array(z.string()).default([]),
   connectionProbeTimeoutMs: z.natural().min(100).default(5000),

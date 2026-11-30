@@ -2068,7 +2068,7 @@ export interface Config extends ProtocolConfig, ModelListingConfig {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:251`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:258`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -3778,6 +3778,10 @@ export interface Config {
   accountOrigins?: string[]
   /** Deadline for account metadata, model-list probes, and Responses socket handshakes and health checks, in milliseconds. */
   connectionProbeTimeoutMs?: number
+  /** Fraction of the input budget at which native Gemini requests use upstream token counting. Zero disables the check. */
+  geminiCountTokensRatio?: number
+  /** Interval between queries for an accepted media task while its panel is open. */
+  mediaPollIntervalMs?: number
   /** Default Responses transport before per-model overrides: HTTP streaming, or auto to prefer WebSocket with HTTP fallback. */
   responsesTransport?: 'auto' | 'sse'
   /** Enable automatic previous_response_id chaining only for gateways with verified incremental Responses support. */

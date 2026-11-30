@@ -536,6 +536,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'The desktop Host owns platform authorization, rotating grants and group-scoped model leases; the account Remote returns display-safe state.',
   },
   {
+    key: 'sub2apiMedia',
+    pkg: 'sub2api-account',
+    title: 'Sub2API media tasks',
+    mode: 'service',
+    implementations: [],
+    consumers: ['waibibabo'],
+    note: 'The image and video panels use grant-scoped receipts to resume polling through the group that submitted each task.',
+  },
+  {
     key: 'authorization',
     pkg: 'authorization',
     title: 'Authorization flow registry',

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { formatSystemPromptSnapshot, formatToolSchemasSnapshot, normalizedSystemPrompts, normalizedToolSchemas,
   normalizeSessionSnapshots } from '@deepseek-ai/dsh-session-snapshot'
 import { accountFixture } from '../../../packages/credentials/sub2api-account/tests/account-fixture.ts'
@@ -15,13 +15,26 @@ const fixturePath = fileURLToPath(new URL('../../../snapshots/web/waibibabo-mode
 const mode = webSnapshotMode()
 
 it('replays a group-authorized model reply without putting account credentials in the Session', async () => {
-  const platform = await accountFixture({ protocol: 'auto', models: ['gpt-5.1'], webSocket: true, feature: (request, response) => {
-    if (request.url !== '/api/v1/desktop/usage') return false
-    response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ code: 503 }))
-    return true
-  }, groups: [
-    { id: 3, name: 'First group', platform: 'openai' }, { id: 8, name: 'Second group', platform: 'anthropic' },
-  ] })
+  const models = ['gpt-5.1']
+  const platform = await accountFixture({
+    protocol: 'auto', models, webSocket: true,
+    modelMetadata: { 'movie-alias': { supported_endpoints: ['/v2/video_generation'] } },
+    feature: (request, response) => {
+      if (request.url?.startsWith('/v1/models?client_version=')) {
+        response.end(JSON.stringify({ models: [
+          { slug: 'gpt-5.1', input_modalities: ['text', 'image'], supported_reasoning_levels: [{ effort: 'high' }], default_reasoning_level: 'high' },
+          { slug: 'outside-group' },
+        ] }))
+        return true
+      }
+      if (request.url !== '/api/v1/desktop/usage') return false
+      response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ code: 503 }))
+      return true
+    }, groups: [
+      { id: 3, name: 'First group', platform: 'openai' }, { id: 8, name: 'Second group', platform: 'composite', allow_image_generation: true },
+      { id: 9, name: 'Gemini group', platform: 'gemini' },
+    ],
+  })
   const existing = existsSync(fixturePath) ? await readFile(fixturePath, 'utf8') : undefined
   if (existing === undefined && mode !== 'refresh') throw new Error('Refresh the authored waibibabo-model fixture before replay')
   const rows = existing?.trim().split('\n').map(line => JSON.parse(line) as {
@@ -36,7 +49,7 @@ it('replays a group-authorized model reply without putting account credentials i
   const bundle = fileURLToPath(new URL('../../../packages/bundle/waibibabo/', import.meta.url))
   const overlay = join(platform.home, 'product-test.yml')
   await writeFile(overlay, JSON.stringify([{ id: 'sub2api-account', config: {
-    platformOrigin: platform.origin, accountOrigins: [], productName: 'Waibibabo Harnesss', allowLoopbackHttp: true,
+    platformOrigin: platform.origin, accountOrigins: [], productName: 'Waibibabo Harnesss', allowLoopbackHttp: true, responsesTransport: 'auto',
   } }]) + '\n')
   const scaffold = await launchWebScaffold({
     extraInstallAnchors: [bundle + '/package.json'], extraOverlayPath: overlay,
@@ -58,10 +71,27 @@ it('replays a group-authorized model reply without putting account credentials i
     expect(await gateways.json()).toMatchObject({ result: { ok: true, value: { ok: true,
       data: { selected: null, active: platform.origin } } } })
     expect(scaffold.ctx.agentDefaultModel.currentSelection()).toMatchObject({ provider: 'sub2api-u7-g3', model: 'gpt-5.1' })
-    expect((await scaffold.ctx.llm.resolveModelInfo('sub2api-u7-g3', 'gpt-5.1')).reasoning?.efforts.map(effort => effort.id)).toContain('high')
+    const modelInfo = await scaffold.ctx.llm.resolveModelInfo('sub2api-u7-g3', 'gpt-5.1')
+    expect({ input: modelInfo.inputModalities, reasoning: modelInfo.reasoning }).toMatchInlineSnapshot(`
+      {
+        "input": [
+          "text",
+          "image",
+        ],
+        "reasoning": {
+          "defaultEffort": "high",
+          "efforts": [
+            {
+              "id": "high",
+              "name": "High",
+            },
+          ],
+        },
+      }
+    `)
     const handle = await scaffold.ctx.agents.create({
       sessionId: SessionId('waibibabo-model'), meta: { cwd: scaffold.workspaceCwd },
-      agentOptions: { provider: 'sub2api-u7-g3', model: 'gpt-5.1', reasoningEffort: ReasoningEffortId('high') },
+      agentOptions: { provider: 'sub2api-u7-g3', model: 'gpt-5.1' },
     })
     try {
       const backendDirectory = join(scaffold.workspaceCwd, 'backend')
@@ -131,13 +161,46 @@ it('replays a group-authorized model reply without putting account credentials i
         if (mode === 'refresh') await writeFile(path, content)
         expect(content).toBe(await readFile(path, 'utf8'))
       }
-      if (mode === 'refresh') await recordFixture(scaffold, session.id, fixturePath)
-      const expected = await readFile(fixturePath, 'utf8')
+      // Workspace directory lists are JSON strings inside JSONL text fields.
+      const fixtureFolder = '{{cwd}}/backend'
+      const nativeFolder = join('{{cwd}}', 'backend').replaceAll('\\', String.raw`\\\\`)
+      if (mode === 'refresh') {
+        await recordFixture(scaffold, session.id, fixturePath)
+        const written = await readFile(fixturePath, 'utf8')
+        if (nativeFolder !== fixtureFolder) await writeFile(fixturePath, written.replaceAll(nativeFolder, fixtureFolder))
+      }
+      const expected = (await readFile(fixturePath, 'utf8')).replaceAll(fixtureFolder, nativeFolder)
       const normalize = (log: string, id: string, cwd: string) => normalizeSessionSnapshots(
         [normalizeWebSessionVolatiles(log)], { sessionIds: [id], cwd },
       )[0]?.split(scaffold.harnessHome).join('{{harnessHome}}')
       const header = JSON.parse(expected.split('\n')[0] ?? '{}') as { id: string; cwd: string }
       expect(normalize(raw, String(session.id), scaffold.workspaceCwd)).toBe(normalize(expected, header.id, header.cwd))
     } finally { await handle.dispose() }
+    const account = scaffold.ctx.sub2apiAccount
+    type Sub2apiGroupId = Parameters<typeof account.selectGroup>[0]
+    const legacy = 'gemini-4-carbon-low'
+    const base = 'gemini-4-carbon'
+    models.splice(0, models.length, 'gemini-4-argon', legacy, 'movie-alias')
+    await account.selectGroup('9' as Sub2apiGroupId)
+    await scaffold.ctx.agentDefaultModel.saveSelection({ provider: 'sub2api-u7-g9', model: legacy })
+    await account.setModelProtocol('9' as Sub2apiGroupId, legacy, 'openai-responses')
+    await account.setModelTransport('9' as Sub2apiGroupId, legacy, 'websocket')
+    const migratedLimits = { contextWindow: 8192, maxInputTokens: 6144, maxOutputTokens: 2048 }
+    await account.setModelLimitOverride('9' as Sub2apiGroupId, legacy, migratedLimits)
+    models.splice(1, 1, base)
+    const migrated = await account.refresh()
+    expect(migrated.error).toBeNull()
+    expect(migrated.modelLimitOverrides).toEqual({ [base]: migratedLimits })
+    expect(migrated.modelProtocols.find(item => item.model === base)).toEqual({
+      model: base, choice: 'openai-responses', effective: 'openai-responses', transport: 'websocket',
+    })
+    expect(scaffold.ctx.agentDefaultModel.currentSelection()).toMatchInlineSnapshot(`
+      {
+        "model": "gemini-4-carbon",
+        "provider": "sub2api-u7-g9",
+        "reasoningEffort": "low",
+      }
+    `)
+    expect(await scaffold.ctx.sub2apiMedia.videoModels('8' as Sub2apiGroupId)).toEqual({ ok: true, data: ['movie-alias'] })
   } finally { await scaffold.close() }
 }, 60000)

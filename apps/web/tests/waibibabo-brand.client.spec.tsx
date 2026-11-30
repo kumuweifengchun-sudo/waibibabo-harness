@@ -10,7 +10,7 @@ it('renders the product name and supplied artwork through the assembled client m
   mountAssembledApp({ bundleDirectories: ['packages/bundle/waibibabo'], exclude: ['@deepseek-ai/dsh-sub2api-account'] })
   expect(await screen.findByText('Waibibabo Harnesss', {}, { timeout: 10000 })).toBeTruthy()
   expect(screen.getByText('WSS')).toBeTruthy()
-  expect(screen.getAllByText('0.1.1')).toHaveLength(2)
+  expect(screen.getAllByText('0.1.2')).toHaveLength(2)
   expect(document.querySelectorAll('img[src*="dsh-waibibabo/assets/colorful-"]').length).toBeGreaterThanOrEqual(2)
   expect(screen.queryByText('DSH 本地构建')).toBeNull()
   expect(screen.queryByText('探索未至之境')).toBeNull()
@@ -29,7 +29,8 @@ it('mounts the native platform pages through the shipped client registrations', 
   const view = { productName: 'Waibibabo Harnesss', platformOrigin: 'https://platform.example', status: 'signed-in',
     connection: { origins: ['https://platform.example'], selected: null, active: 'https://platform.example' },
     authorizationUrl: null, profile: { id: '7', email: 'user@example.com', name: '测试账号', balance: 10 },
-    groups: [{ id: '3', name: '测试分组', platform: 'openai', imageGeneration: true }], selectedGroup: '3',
+    groups: [{ id: '3', name: '测试分组', platform: 'openai', imageGeneration: true },
+      { id: '8', name: '视频分组 H3', platform: 'minimax', imageGeneration: false, videoGeneration: true }], selectedGroup: '3',
     models: ['gpt-5.1'], modelLimitOverrides: {}, balanceStale: false, imageUploadLimits: { maxCount: 16, maxBytes: 20 * 1024 * 1024 },
     modelLimits: { contextWindow: 262144, maxInputTokens: 229376, maxOutputTokens: 32768 },
     modelProtocols: [{ model: 'gpt-5.1', choice: 'auto', effective: 'openai-responses', transport: 'sse' }], usage: null, error: null }
@@ -64,6 +65,12 @@ it('mounts the native platform pages through the shipped client registrations', 
     items: [], page: 1, pageSize: 20, total: 0, totalPages: 1, requests: 0, tokens: 0, cost: 0,
   } }))
   remote.mock.unary('sub2apiAccount/getImageModels', () => ok({ ok: true, data: ['gpt-image-2'] }))
+  remote.mock.unary('sub2apiMedia/list', () => ok({ ok: true, data: [] }))
+  remote.mock.unary('sub2apiMedia/videoModels', () => ok({ ok: true, data: ['MiniMax-H3-Highspeed'] }))
+  const submitVideo = vi.fn(() => ok({ ok: true, data: { saved: true,
+    task: { key: 'receipt', id: 'native-job-1', groupId: '8', model: 'MiniMax-H3-Highspeed', kind: 'video', createdAt: 1 } } }))
+  remote.mock.unary('sub2apiMedia/submit', submitVideo)
+  remote.mock.unary('sub2apiMedia/poll', () => ok({ ok: true, data: { status: 'completed', urls: ['https://cdn.example/video.mp4'] } }))
   remote.mock.unary('llm/listProviders', () => ok([]))
   const listConfigurableProviders = vi.fn(() => ok([]))
   remote.mock.unary('llm/listConfigurableProviders', listConfigurableProviders)
@@ -74,6 +81,17 @@ it('mounts the native platform pages through the shipped client registrations', 
   expect(screen.getByRole('region', { name: '生成结果' })).toBeTruthy()
   expect(screen.getByText('等待生成图片')).toBeTruthy()
   expect(screen.getByLabelText('图片模型')).toBeTruthy()
+  expect(screen.getByRole('checkbox', { name: /后台生成/ })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '视频生成' }))
+  await waitFor(() => { expect(screen.getByLabelText('视频模型')).toHaveProperty('value', 'MiniMax-H3-Highspeed') })
+  expect(within(screen.getByLabelText('分辨率')).queryByRole('option', { name: '2K' })).toBeNull()
+  fireEvent.change(screen.getByLabelText('提示词'), { target: { value: '海浪' } })
+  fireEvent.click(screen.getByRole('button', { name: '生成视频' }))
+  expect(await screen.findByText('已完成')).toBeTruthy()
+  expect(screen.getByLabelText('MiniMax-H3-Highspeed').getAttribute('src')).toBe('https://cdn.example/video.mp4')
+  expect(submitVideo).toHaveBeenCalledWith({ input: { kind: 'video', input: {
+    groupId: '8', model: 'MiniMax-H3-Highspeed', prompt: '海浪', duration: 5, resolution: '768P', ratio: '16:9', referenceImages: [], referenceVideos: [],
+  } } })
   fireEvent.click(screen.getByRole('button', { name: '测试账号 · 10.00 额度' }))
   expect(await screen.findByRole('button', { name: '平台账号' })).toBeTruthy()
   const accountPage = screen.getByRole('region', { name: '平台账号' })

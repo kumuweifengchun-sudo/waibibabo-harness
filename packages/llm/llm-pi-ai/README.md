@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Custom account providers can construct `PiAiAdapter` with explicit per-request authentication. The `./config` export supplies `resolveProfiles` and its profile types; `./auth` supplies credential-store and authentication-context adapters. These helpers do not register routes or read deployment defaults on their own.
+Custom account providers can construct `PiAiAdapter` with explicit per-request authentication. The `./config` export supplies `resolveProfiles` and its profile types; `./auth` supplies credential-store and authentication-context adapters. These helpers do not register routes or read deployment defaults on their own. A resolved profile can validate completed tool calls against the prepared request. A failed validation rejects the entire response before dispatch and supplies a failure code for the route's retry policy.
 
 Mount this plugin when a composition routes model requests through pi-ai's provider catalogs or through gateways that pi-ai's installed catalog does not describe. The `providers` dictionary is the whole configuration surface: each key is the provider route name a request selects with `GenerateOptions.provider`.
 
@@ -107,6 +107,8 @@ Each model entry may set `api` and `baseURL` independently. Custom routes and ex
 A profile's `models` list replaces the route's installed catalog rather than extending it; each entry defaults its unset fields from the installed model of the same id, so narrowing a route to two models, correcting one capacity, or adding a model newer than the installed catalog are one-line edits. `modelOverrides` reshapes individual installed-catalog models without that cost — correct one model, keep the other thirty-seven — and is refused when set beside a `models` list, on a hand-declared route, or naming a model the catalog does not describe, because a silently unchanged model would be a typo someone hunts for later.
 
 ### Run with reasoning and wire compatibility
+
+Gateway adapters can supply a per-model reasoning default on the resolved profile. Explicit request and profile choices take precedence. A Gemini route can count a prepared input before dispatch. A confirmed excess uses the existing context-overflow recovery path.
 
 `reasoningEfforts` declares a model's selectable thinking levels: each key is a level selectors offer, its value the spelling dispatch sends on the wire, so `max: ultra` renames a level for a gateway with its own vocabulary. Omitting the field keeps the installed catalog entry's capability; `false` declares a non-reasoning model. `compat` switches reshape the request for endpoints pi-ai cannot recognize — which role carries the system prompt, which field caps output, how a thinking level travels — configurable per route and per model. A model neither the entry nor the installed catalog sizes takes the route's `defaultContextWindow` and `defaultMaxTokens` fallbacks.
 

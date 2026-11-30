@@ -75,7 +75,7 @@ function UsageContent(props: SharedProps & { inDialog?: boolean }) {
             <th>{t('usageDuration')}</th><th>{t('usageDetails')}</th>
           </tr></thead><tbody>{page.items.map(record => <tr key={record.id}>
             <td>{new Date(record.createdAt).toLocaleString('zh-CN', { hour12: false })}</td>
-            <td><span>{record.model}</span><small>{record.group ?? '—'}</small></td>
+            <td><span>{record.model}</span>{record.responseModel && <small>{t('usageResponseModel')} · {record.responseModel}</small>}<small>{record.group ?? '—'}</small></td>
             <td>{record.inputTokens.toLocaleString('zh-CN')} / {record.outputTokens.toLocaleString('zh-CN')}</td>
             <td>{money(record.actualCost)}</td><td>{duration(record.durationMs)}</td>
             <td><Button variant="ghost" onClick={() => { setSelected(record) }}>{t('usageDetails')}</Button></td>
@@ -92,6 +92,10 @@ function UsageContent(props: SharedProps & { inDialog?: boolean }) {
           <dt>{t('usageTime')}</dt><dd>{new Date(selected.createdAt).toLocaleString('zh-CN', { hour12: false })}</dd>
           <dt>{t('usageRequestId')}</dt><dd>{selected.requestId || '—'}</dd>
           <dt>{t('usageModel')}</dt><dd>{selected.model}</dd>
+          {selected.responseModel && <><dt>{t('usageResponseModel')}</dt><dd>{selected.responseModel}</dd></>}
+          {selected.videoCount !== undefined && <><dt>{t('usageVideos')}</dt><dd>{selected.videoCount}</dd></>}
+          {selected.videoDurationSeconds !== undefined && <><dt>{t('usageVideoDuration')}</dt><dd>{t('mediaSeconds', { value: String(selected.videoDurationSeconds) })}</dd></>}
+          {selected.videoResolution && <><dt>{t('videoResolution')}</dt><dd>{selected.videoResolution}</dd></>}
           <dt>{t('usageGroup')}</dt><dd>{selected.group ?? '—'}</dd>
           <dt>{t('usageKey')}</dt><dd>{selected.apiKey ?? '—'}</dd>
           <dt>{t('usageEndpoint')}</dt><dd>{selected.endpoint ?? '—'}</dd>

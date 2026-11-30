@@ -7,6 +7,8 @@ description: "歪比巴卜桌面端使用独立的账号提供方、产品数据
 
 ## 变更
 
+升级 Sub2API v0.2.26 定制版后，桌面端可按同组模型目录读取图片输入能力和推理档位。已有 Antigravity 默认模型会优先匹配同组基础名称。使用自定义视觉别名时，请在平台目录声明图片输入能力。MiniMax 视频生成需要开启分组权限并转发 `/v2/video_generation` 和 `/v2/query/video_generation/*`。后台生图需要启用网关异步图片存储。已有桌面授权可直接使用新增功能。
+
 产品简称统一为 WSS，发布版本从 0.1.0 开始，与底层运行时的工作区包版本独立。侧栏、会话首页、关于窗口、安装元数据和 `wss/<产品版本>` 请求头使用同一产品身份；品牌配置位于 `packages/llm/llm/src/waibibabo-product.json`。现有数据目录、配置键、包名和会话格式保持兼容。
 
 平台模型的默认协议改为自动选择：OpenAI 使用 Responses，Claude 使用 Messages，DeepSeek 使用 Chat Completions，Gemini 使用原生 Gemini 协议；模型列表明确声明支持端点时，自动选择限定在这些端点内。“模型”模块集中管理分组、逐模型协议覆盖和 API 线路；覆盖值随当前登录记录保存，重新启动和切换分组后仍生效，退出登录时清除。原有 `protocol` 配置仍可显式指定默认协议。

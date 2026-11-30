@@ -2,6 +2,9 @@
 import { z } from 'zod'
 import type { AccountFailure } from './types.ts'
 
+const inferencePaths = new Set(['/v1/models', '/v1/images/generations', '/v1/images/edits',
+  '/v1/images/generations/async', '/v1/images/edits/async', '/v2/video_generation'])
+
 /** Host-owned request controls; callers pass only issuer-relative API paths. */
 export interface PlatformRequestOptions {
   method?: string
@@ -130,7 +133,10 @@ export class PlatformClient {
     }
     const bytes = await readPlatformBody(response, options.maxBytes ?? 16 * 1024 * 1024)
     let data: unknown
-    try { data = JSON.parse(Buffer.from(bytes).toString('utf8')) } catch { throw new AccountError(response.status >= 500 ? 'server' : 'protocol') }
+    try { data = JSON.parse(Buffer.from(bytes).toString('utf8')) } catch {
+      if (!response.ok) throw platformFailure(response.status, null)
+      throw new AccountError('protocol')
+    }
     if (!response.ok) throw platformFailure(response.status, data)
     const envelope = z.object({ code: z.number(), data: z.unknown() }).safeParse(data)
     if (envelope.success) {
@@ -158,7 +164,10 @@ export class PlatformClient {
 
   private async fetch(path: string, options: PlatformRequestOptions): Promise<Response> {
     const url = new URL(path, this.origin)
-    if (url.origin !== this.origin || !url.pathname.startsWith('/api/v1/') && !['/v1/models', '/v1/images/generations', '/v1/images/edits'].includes(url.pathname)) throw new AccountError('protocol')
+    const allowed = url.pathname.startsWith('/api/v1/') || inferencePaths.has(url.pathname)
+      || /^\/(?:v1\/images\/tasks|v2\/query\/video_generation)\/[\w.-]+$/u.test(url.pathname)
+      || /^\/v1beta\/models\/[\w.-]+:countTokens$/u.test(url.pathname)
+    if (url.origin !== this.origin || !allowed) throw new AccountError('protocol')
     const headers = new Headers({ Accept: 'application/json', 'Accept-Language': 'zh-CN' })
     if (options.token !== undefined) headers.set('Authorization', `Bearer ${options.token}`)
     let body: string | FormData | undefined

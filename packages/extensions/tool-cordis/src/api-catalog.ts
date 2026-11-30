@@ -4185,6 +4185,43 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'sub2apiMedia',
+    summary: 'Only receipts issued under the current grant can be queried, including after a Host restart.',
+    description: 'Only receipts issued under the current grant can be queried, including after a Host restart.',
+    methods: [
+      {
+        signature: '@Remote videoModels(group: Sub2apiGroupId, signal?: AbortSignal): Promise<PlatformResult<readonly string[]>>',
+        description: 'List H3 models for the selected video group.',
+        parameters: [{ name: 'group', description: 'Video-enabled group.' }, { name: 'signal', description: 'Client cancellation.' }],
+        returns: 'known H3 models in the group\'s catalog.',
+      },
+      {
+        signature: '@Remote submit(input: MediaSubmission): Promise<PlatformResult<MediaReceipt>>',
+        description: 'Submit an image or video task once and retain its receipt under the current grant.',
+        parameters: [{ name: 'input', description: 'Media type and generation settings.' }],
+        returns: 'the accepted task and its local persistence state.',
+      },
+      {
+        signature: '@Remote list(): Promise<PlatformResult<readonly MediaTask[]>>',
+        description: 'Read task history without querying a gateway.',
+        parameters: [],
+        returns: 'receipts retained under the current desktop grant.',
+      },
+      {
+        signature: '@Remote poll(key: MediaTaskKey, signal?: AbortSignal): Promise<PlatformResult<MediaProgress>>',
+        description: 'Query a retained task with its original group lease.',
+        parameters: [{ name: 'key', description: 'Local receipt from this grant.' }, { name: 'signal', description: 'Client cancellation.' }],
+        returns: 'current gateway status and completed media URLs.',
+      },
+      {
+        signature: '@Remote forget(key: MediaTaskKey): Promise<PlatformResult<null>>',
+        description: 'Remove the local receipt. The gateway task continues independently.',
+        parameters: [{ name: 'key', description: 'Local receipt to forget.' }],
+        returns: 'a success result after removal.',
+      },
+    ],
+  },
+  {
     key: 'subagentModelSelection',
     summary: 'Host settings owner that records Session authorization before the first model request.',
     description: 'Host settings owner that records Session authorization before the first model request.',
@@ -8140,6 +8177,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type McpServerRegistration = Omit<EntryInput, \'enabled\'>;',
   },
   {
+    name: 'MediaProgress',
+    declaration: 'export type MediaProgress = {\n    readonly status: \'pending\' | \'failed\' | \'cancelled\';\n} | {\n    readonly status: \'completed\';\n    readonly urls: readonly string[];\n};',
+  },
+  {
+    name: 'MediaReceipt',
+    declaration: 'export interface MediaReceipt {\n    readonly task: MediaTask;\n    readonly saved: boolean;\n}',
+  },
+  {
+    name: 'MediaSubmission',
+    declaration: 'export type MediaSubmission = {\n    readonly kind: \'video\';\n    readonly input: VideoRequest;\n} | {\n    readonly kind: \'image\';\n    readonly input: ImageRequest;\n};',
+  },
+  {
+    name: 'MediaTask',
+    declaration: 'export interface MediaTask {\n    readonly key: MediaTaskKey;\n    readonly id: string;\n    readonly groupId: Sub2apiGroupId;\n    readonly model: string;\n    readonly kind: \'image\' | \'video\';\n    readonly createdAt: number;\n}',
+  },
+  {
+    name: 'MediaTaskKey',
+    declaration: 'export type MediaTaskKey = Branded<\'Sub2apiMediaTaskKey\'>;',
+  },
+  {
     name: 'Mergeability',
     declaration: 'export type Mergeability = \'mergeable\' | \'conflicting\' | \'unknown\';',
   },
@@ -11085,7 +11142,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'UsageRecord',
-    declaration: 'export interface UsageRecord {\n    readonly id: Sub2apiUsageId;\n    readonly createdAt: string;\n    readonly model: string;\n    readonly requestId: string;\n    readonly group: string | null;\n    readonly apiKey: string | null;\n    readonly endpoint: string | null;\n    readonly inputTokens: number;\n    readonly outputTokens: number;\n    readonly cacheReadTokens: number;\n    readonly cacheWriteTokens: number;\n    readonly inputCost: number;\n    readonly outputCost: number;\n    readonly cacheReadCost: number;\n    readonly cacheWriteCost: number;\n    readonly totalCost: number;\n    readonly actualCost: number;\n    readonly multiplier: number;\n    readonly durationMs: number | null;\n    readonly firstTokenMs: number | null;\n    readonly stream: boolean;\n    readonly requestType?: string;\n    readonly reasoningEffort?: string;\n    readonly cacheWrite5mTokens?: number;\n    readonly cacheWrite1hTokens?: number;\n    readonly billingType: number;\n    readonly imageCount: number;\n}',
+    declaration: 'export interface UsageRecord {\n    readonly id: Sub2apiUsageId;\n    readonly createdAt: string;\n    readonly model: string;\n    readonly requestId: string;\n    readonly group: string | null;\n    readonly apiKey: string | null;\n    readonly endpoint: string | null;\n    readonly inputTokens: number;\n    readonly outputTokens: number;\n    readonly cacheReadTokens: number;\n    readonly cacheWriteTokens: number;\n    readonly inputCost: number;\n    readonly outputCost: number;\n    readonly cacheReadCost: number;\n    readonly cacheWriteCost: number;\n    readonly totalCost: number;\n    readonly actualCost: number;\n    readonly multiplier: number;\n    readonly durationMs: number | null;\n    readonly firstTokenMs: number | null;\n    readonly stream: boolean;\n    readonly requestType?: string;\n    readonly reasoningEffort?: string;\n    readonly cacheWrite5mTokens?: number;\n    readonly cacheWrite1hTokens?: number;\n    readonly billingType: number;\n    readonly imageCount: number;\n    readonly responseModel?: string;\n    readonly videoCount?: number;\n    readonly videoDurationSeconds?: number;\n    readonly videoResolution?: string;\n}',
   },
   {
     name: 'UsageResult',
@@ -11098,6 +11155,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'VerifiedWebhookDelivery',
     declaration: 'export interface VerifiedWebhookDelivery<K extends string = string> {\n    readonly kind: K;\n    readonly source: WebhookSourceId;\n    readonly deliveryId: WebhookDeliveryId;\n    readonly event: WebhookEventOf<K>;\n    readonly receivedAt: number;\n}',
+  },
+  {
+    name: 'VideoRequest',
+    declaration: 'export interface VideoRequest {\n    readonly groupId: Sub2apiGroupId;\n    readonly model: string;\n    readonly prompt: string;\n    readonly duration: number;\n    readonly resolution: string;\n    readonly ratio: string;\n    readonly firstFrame?: string;\n    readonly lastFrame?: string;\n    readonly referenceImages?: readonly string[];\n    readonly referenceVideos?: readonly string[];\n}',
   },
   {
     name: 'ViewerPluginAccess',

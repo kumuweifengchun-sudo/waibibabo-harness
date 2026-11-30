@@ -17,7 +17,7 @@ const record: UsageRecord = { id: '19' as Sub2apiUsageId, createdAt: '2026-11-12
   inputTokens: 100, outputTokens: 50, cacheReadTokens: 30, cacheWriteTokens: 20,
   inputCost: 0.1, outputCost: 0.2, cacheReadCost: 0.01, cacheWriteCost: 0.02,
   totalCost: 0.33, actualCost: 0.165, multiplier: 0.5, durationMs: 1500, firstTokenMs: 250,
-  stream: true, billingType: 0, imageCount: 0 }
+  stream: true, billingType: 0, imageCount: 0, responseModel: 'served-model', videoCount: 1, videoDurationSeconds: 5, videoResolution: '768P' }
 
 function fixture(signedIn = true) {
   const account = createSnapshotStore<ClientAccountState>({ busy: false, failed: false, loginVisible: false, usageVisible: false,
@@ -89,6 +89,9 @@ it('shows token, cost, endpoint and latency details and retains rows on query fa
   fireEvent.click(screen.getByRole('button', { name: zh.usageDetails }))
   const details = within(screen.getByRole('dialog'))
   expect(details.getByText('/v1/responses')).toBeDefined()
+  expect(details.getByText('served-model')).toBeDefined()
+  expect(details.getByText('5 秒')).toBeDefined()
+  expect(details.getByText('768P')).toBeDefined()
   expect(details.getByText(zh.usageCacheRead).nextElementSibling?.textContent).toBe('30')
   expect(details.getByText(zh.usageFirstToken).nextElementSibling?.textContent).toBe('250 毫秒')
   expect(details.getByText(zh.usageCost).nextElementSibling?.textContent).toBe('0.17')

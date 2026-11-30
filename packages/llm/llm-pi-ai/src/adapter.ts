@@ -384,7 +384,7 @@ export class PiAiAdapter extends LlmAdapter {
   private modelInfo(snapshot: PiAiSnapshot, provider: string, model: string): LlmResolvedModelInfo {
     const profile = this.profileOf(snapshot, provider)
     const resolvedModel = this.modelOf(snapshot, provider, model)
-    const defaultLevel = describableReasoningLevel(resolvedModel, profile.reasoning)
+    const defaultLevel = describableReasoningLevel(resolvedModel, profile.reasoning ?? profile.modelReasoningDefaults?.get(model))
     // Only a cap the deployment configured is a request default; the
     // catalog's `maxTokens` sizes the model and stops there.
     const configuredMaxTokens = profile.configuredMaxTokens.get(model)
@@ -439,7 +439,7 @@ export class PiAiAdapter extends LlmAdapter {
       : options
     const reasoning = resolveReasoningLevel(
       model,
-      options.reasoningEffort ?? profile.reasoning,
+      options.reasoningEffort ?? profile.reasoning ?? profile.modelReasoningDefaults?.get(model.id),
     )
     const apiKey = await this.config.resolveApiKey(options.provider, profile)
 
@@ -482,9 +482,18 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onThinkingOmitted?.({ provider: options.provider, model: options.model, count })
       })
       let transportFailure: LlmError | undefined
+      const countInput = model.api === 'google-generative-ai' ? profile.countGoogleInputTokens : undefined
+      const inputBudget = model.contextWindow - (options.maxTokens ?? model.maxTokens)
       const fetch = responsesFetch?.(requestMetadata(options, model.baseUrl), (failure) => { transportFailure = failure })
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
+        ...countInput && apiKey ? { onPayload: async (payload: unknown) => {
+          const count = await countInput(payload, model.id, inputBudget, apiKey, watchdog.signal)
+          if (count !== undefined && count > inputBudget) {
+            transportFailure = new LlmError(`Counted ${count} input tokens for a budget of ${inputBudget}`, 'CONTEXT_WINDOW_EXCEEDED')
+            throw transportFailure
+          }
+        } } : {},
         ...fetch === undefined ? {} : { fetch },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
         ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
@@ -492,7 +501,9 @@ export class PiAiAdapter extends LlmAdapter {
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
       })
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]()
+      const validate = profile.validateToolCalls
+      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest,
+        validate && (message => validate(message, context, model.id)))[Symbol.asyncIterator]()
       let exhausted = false
       try {
         while (true) {

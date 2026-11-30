@@ -1,0 +1,9 @@
+version: 1
+scenario: sub2api-gemini-tool-retry
+profile: headless
+composition: retry
+recording: authored
+header:
+  class: sub2api-gemini-tool-retry
+  pin: true
+  toolSchemasSource: text-turn

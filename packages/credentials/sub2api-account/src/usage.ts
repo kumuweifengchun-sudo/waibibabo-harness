@@ -21,6 +21,8 @@ const row = z.object({
   total_cost: z.number(), actual_cost: z.number(), rate_multiplier: z.number(),
   duration_ms: z.number().nullable(), first_token_ms: z.number().nullable(), stream: z.boolean(), billing_type: z.number().int(),
   image_count: count.optional(),
+  response_model: z.string().nullish(), video_count: count.nullish(),
+  video_duration_seconds: count.nullish(), video_resolution: z.string().nullish(),
 })
 const pageSchema = z.object({ items: z.array(row), total: count, page: z.number().int().positive(),
   page_size: z.number().int().positive(), pages: count.optional() })
@@ -68,6 +70,10 @@ export function usagePage(pageValue: unknown, statsValue: unknown, statisticsErr
       totalCost: value.total_cost, actualCost: value.actual_cost, multiplier: value.rate_multiplier,
       durationMs: value.duration_ms, firstTokenMs: value.first_token_ms, stream: value.stream,
       billingType: value.billing_type, imageCount: value.image_count ?? 0,
+      ...value.response_model && value.response_model !== value.model ? { responseModel: value.response_model } : {},
+      ...value.video_count == null ? {} : { videoCount: value.video_count },
+      ...value.video_duration_seconds == null ? {} : { videoDurationSeconds: value.video_duration_seconds },
+      ...value.video_resolution ? { videoResolution: value.video_resolution } : {},
       ...value.request_type === undefined ? {} : { requestType: value.request_type },
       ...value.reasoning_effort == null ? {} : { reasoningEffort: value.reasoning_effort },
       ...value.cache_creation_5m_tokens === undefined ? {} : { cacheWrite5mTokens: value.cache_creation_5m_tokens },
