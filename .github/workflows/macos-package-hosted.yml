@@ -35,7 +35,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(inputs.architecture == 'all' && '["arm64","x64"]' || format('["{0}"]', inputs.architecture)) }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-26-intel' }}
     timeout-minutes: 180
     defaults:
       run:
@@ -51,6 +51,7 @@ jobs:
         id: checkout
         with:
           persist-credentials: false
+          ref: d5923c16d0460c21001b0ac09845a0b702fdb08e
 
       - uses: pnpm/action-setup@v5.0.0
         with:
