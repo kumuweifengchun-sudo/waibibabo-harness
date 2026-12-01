@@ -7,7 +7,7 @@ import { modelAvailable } from './catalog.ts'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { Agent, ModelSelection as AgentModelSelection } from '@deepseek-ai/dsh-agent'
+import { modelSelectionProjectionDefinition, type Agent, type ModelSelection as AgentModelSelection } from '@deepseek-ai/dsh-agent'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
 import type {
   AttachmentAdmissionPart,
@@ -82,6 +82,36 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
     boundary = next.seq
   }
   return boundary
+}
+
+/**
+ * Resolve the cut position immediately preceding a recorded `user/message` event.
+ * A message that opens a turn cuts before its `turn/start` (yielding `'before-start'`
+ * on the first turn); a mid-turn steering message cuts at `messageSeq - 1`.
+ */
+function cutBeforeUserMessage(events: readonly SessionEvent[], messageSeq: SessionSeq): SessionSeq | 'before-start' | undefined {
+  const target = events[messageSeq]
+  if (target?.seq !== messageSeq || target.type !== 'user/message') return undefined
+  let turnStartSeq: number | undefined
+  let hasEarlierTurnPrompt = false
+  for (const current of events.slice(0, messageSeq).reverse()) {
+    if (current.type === 'turn/start') {
+      turnStartSeq = current.seq
+      break
+    }
+    if (current.type === 'turn/end') break
+    if (current.type === 'user/message' && current.data.source.kind !== 'retry') {
+      hasEarlierTurnPrompt = true
+    }
+  }
+  const cut = hasEarlierTurnPrompt ? messageSeq - 1 : (turnStartSeq ?? messageSeq) - 1
+  return cut < 0 ? 'before-start' : SessionSeq(cut)
+}
+
+function recordedModelSelection(events: readonly SessionEvent[]): AgentModelSelection | null {
+  let state: ReturnType<typeof modelSelectionProjectionDefinition.apply> = { lastUsed: null, pending: null }
+  for (const event of events) state = modelSelectionProjectionDefinition.apply(state, event)
+  return state.pending ?? state.lastUsed
 }
 
 /** Implements Session business commands delegated by the Session Controller Remote service. */
@@ -229,11 +259,16 @@ export class SessionCommandController {
    * @returns the new Session identity.
    */
   async fork(request: SessionForkRequest): Promise<SessionForkValue> {
+    if (request.atSeq !== undefined && request.beforeMessageSeq !== undefined) {
+      throw new RemoteError('gateway/bad-request', 'session.fork accepts atSeq or beforeMessageSeq, not both', {})
+    }
     let atSeq: ReturnType<typeof SessionSeq> | undefined
+    let beforeMessageSeq: ReturnType<typeof SessionSeq> | undefined
     try {
       atSeq = request.atSeq === undefined ? undefined : SessionSeq(request.atSeq)
+      beforeMessageSeq = request.beforeMessageSeq === undefined ? undefined : SessionSeq(request.beforeMessageSeq)
     } catch {
-      throw new RemoteError('gateway/bad-request', 'atSeq must be a non-negative safe integer', {})
+      throw new RemoteError('gateway/bad-request', 'fork sequence boundary must be a non-negative safe integer', {})
     }
     let observed: SessionObservation
     try {
@@ -252,17 +287,32 @@ export class SessionCommandController {
       )
     }
     using source = observed
-    const boundary = atSeq ?? latestCompletedPrefixBoundary(source.events)
-    if (boundary === undefined || source.events[boundary]?.seq !== boundary) {
-      throw new RemoteError(
-        'session/fork-unavailable',
-        request.atSeq === undefined
-          ? `session "${request.sessionId}" has no completed turn to fork from`
-          : `event ${String(request.atSeq)} does not exist in session "${request.sessionId}" (last seq: ${String(source.events.at(-1)?.seq ?? 'none')})`,
-        { sessionId: request.sessionId },
-      )
+    let cut: SessionSeq | 'before-start'
+    if (beforeMessageSeq !== undefined) {
+      const resolvedCut = cutBeforeUserMessage(source.events, beforeMessageSeq)
+      if (resolvedCut === undefined) {
+        throw new RemoteError(
+          'session/fork-unavailable',
+          `user message ${String(request.beforeMessageSeq)} does not exist in session "${request.sessionId}"`,
+          { sessionId: request.sessionId },
+        )
+      }
+      cut = resolvedCut
+    } else {
+      const boundary = atSeq ?? latestCompletedPrefixBoundary(source.events)
+      if (boundary === undefined || source.events[boundary]?.seq !== boundary) {
+        throw new RemoteError(
+          'session/fork-unavailable',
+          request.atSeq === undefined
+            ? `session "${request.sessionId}" has no completed turn to fork from`
+            : `event ${String(request.atSeq)} does not exist in session "${request.sessionId}" (last seq: ${String(source.events.at(-1)?.seq ?? 'none')})`,
+          { sessionId: request.sessionId },
+        )
+      }
+      cut = boundary
     }
-    const seed = buildForkSeed(source.events, boundary)
+    const seed = cut === 'before-start' ? undefined : buildForkSeed(source.events, cut)
+    const sourceSelection = beforeMessageSeq === undefined ? null : recordedModelSelection(source.events)
     let workspace: Workspace | undefined
     try {
       workspace = await this.forkWorkspace(source.header)
@@ -276,21 +326,27 @@ export class SessionCommandController {
     const childId = brandString<SessionId>(`session-${randomUUID()}`)
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
-      const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
-      await this.ctx.agents.create({
+      const defaults = this.ctx.agentDefaultModel.currentSelection()
+      const provider = sourceSelection?.provider ?? defaults.provider
+      const model = sourceSelection?.model ?? defaults.model
+      const childHandle = await this.ctx.agents.create({
         sessionId: childId,
-        seed,
-        inheritedEventCount: SessionLogOffset(boundary + 1),
+        ...(seed === undefined ? {} : { seed, inheritedEventCount: SessionLogOffset((cut as SessionSeq) + 1) }),
         meta: {
           ...(workspace !== undefined ? { cwd: workspace.path } : source.header.cwd === undefined ? {} : { cwd: source.header.cwd }),
-          isSeeded: true,
+          ...(seed === undefined ? {} : { isSeeded: true }),
           ...(composition.agentPreset === undefined
             ? {}
             : { agentPreset: composition.agentPreset }),
         },
-        agentOptions: { provider, model },
+        agentOptions: {
+          provider,
+          model,
+          ...(sourceSelection?.reasoningEffort === undefined ? {} : { reasoningEffort: sourceSelection.reasoningEffort }),
+        },
         setup: composition.setup,
       })
+      if (sourceSelection !== null) childHandle.agent.model.select(sourceSelection)
     } catch (error) {
       throw new RemoteError(
         'gateway/internal',
@@ -338,10 +394,12 @@ export class SessionCommandController {
         throw new RemoteError('session/agent-busy', 'generation continuation was not accepted', { reason: String(error) })
       }
     }
-    const admission = resolvePromptFileReceipts(
-      request.content,
-      receiptId => this.ctx.fileUploads.resolve(agent, receiptId),
-    )
+    const admission = request.content.some(part => part.type === 'retained')
+      ? await this.resolvePromptAttachmentsWithRetained(request.content, agent)
+      : resolvePromptFileReceipts(
+        request.content as Exclude<SessionPromptRequest['content'][number], { readonly type: 'retained' }>[],
+        receiptId => this.ctx.fileUploads.resolve(agent, receiptId),
+      )
     // Encoded images and image upload receipts both make an image prompt.
     const hasImage = admission.content.some(part => part.type === 'image')
     const admit = async (): Promise<SessionPromptValue> => {
@@ -578,11 +636,67 @@ export class SessionCommandController {
     }
     return undefined
   }
+
+  private async resolvePromptAttachmentsWithRetained(
+    content: SessionPromptRequest['content'],
+    agent: Agent,
+  ): Promise<{ readonly content: AttachmentAdmissionPart[]; readonly receiptIds: readonly FileUploadReceiptId[] }> {
+    const receiptIds = new Set<FileUploadReceiptId>()
+    const resolved: AttachmentAdmissionPart[] = []
+    for (const part of content) {
+      if (part.type === 'text' || part.type === 'image') {
+        resolved.push(part)
+        continue
+      }
+      if (part.type === 'file') {
+        const staged = this.ctx.fileUploads.resolve(agent, part.receiptId)
+        if (staged === undefined) {
+          throw new RemoteError('session/attachment-invalid', 'File was not uploaded for this session.', {
+            reason: 'FILE_NOT_STAGED',
+          })
+        }
+        receiptIds.add(part.receiptId)
+        resolved.push(staged)
+        continue
+      }
+      let messageSeq: ReturnType<typeof SessionSeq>
+      try {
+        messageSeq = SessionSeq(part.messageSeq)
+      } catch {
+        throw new RemoteError('session/attachment-invalid', 'Invalid source message sequence.', {
+          reason: 'ATTACHMENT_NOT_FOUND',
+        })
+      }
+      let observed: SessionObservation
+      try {
+        observed = await this.ctx.sessionQuery.observeSession(part.sourceSessionId)
+      } catch {
+        throw new RemoteError('session/attachment-invalid', 'Attachment source session was not found.', {
+          reason: 'ATTACHMENT_NOT_FOUND',
+        })
+      }
+      using source = observed
+      const messageEvent = source.events[messageSeq]
+      const matched = messageEvent?.seq === messageSeq && messageEvent.type === 'user/message'
+        ? messageEvent.data.content.find(block =>
+          (block.type === 'image' || block.type === 'file') && block.attachment.attachmentId === part.attachmentId)
+        : undefined
+      if (matched === undefined || (matched.type !== 'image' && matched.type !== 'file')) {
+        throw new RemoteError('session/attachment-invalid', 'Attachment does not belong to the edited message.', {
+          reason: 'ATTACHMENT_NOT_FOUND',
+        })
+      }
+      resolved.push(matched.type === 'image'
+        ? { type: 'image', attachment: matched.attachment, encodedBytes: matched.attachment.bytes }
+        : { type: 'file', attachment: matched.attachment })
+    }
+    return { content: resolved, receiptIds: [...receiptIds] }
+  }
 }
 
 /** Replace each file part with the file or image its staged receipt names. */
 function resolvePromptFileReceipts(
-  content: SessionPromptRequest['content'],
+  content: readonly Exclude<SessionPromptRequest['content'][number], { readonly type: 'retained' }>[],
   staged: (receiptId: FileUploadReceiptId) => StagedAttachment | undefined,
 ): { readonly content: AttachmentAdmissionPart[]; readonly receiptIds: readonly FileUploadReceiptId[] } {
   const receiptIds = new Set<FileUploadReceiptId>()

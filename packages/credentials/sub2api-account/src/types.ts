@@ -52,6 +52,14 @@ export interface ModelLimits {
   readonly maxInputTokens: number
   readonly maxOutputTokens: number
 }
+/** Rule that supplied the effective token capacity of a model. */
+export type ModelLimitSource = 'auto' | 'global' | 'group' | 'model'
+/** Effective token capacities and winning configuration tier for one model. */
+export interface EffectiveModelLimit {
+  readonly contextWindow: number
+  readonly maxOutputTokens: number
+  readonly source: ModelLimitSource
+}
 /** Protocol selected for one model in the active group. */
 export interface ModelProtocolView {
   readonly model: string
@@ -75,6 +83,8 @@ export interface AccountGroup {
   readonly imageGeneration: boolean
   /** Whether the group permits native MiniMax video tasks. */
   readonly videoGeneration?: boolean
+  /** Number of chat models loaded in this group's catalog, when known. */
+  readonly modelCount?: number
 }
 /** Authoritative account usage reported by the server. */
 export interface AccountUsage {
@@ -100,15 +110,25 @@ export interface AccountView {
   readonly profile: AccountProfile | null
   readonly groups: readonly AccountGroup[]
   readonly selectedGroup: Sub2apiGroupId | null
+  /** Groups hidden from conversation model pickers by user choice while remaining configurable in settings. */
+  readonly hiddenGroups?: readonly Sub2apiGroupId[]
   readonly models: readonly string[]
   readonly modelProtocols: readonly ModelProtocolView[]
   readonly modelLimits: ModelLimits
+  /** Whether the signed-in session stores a custom fallback allocation in modelLimits. */
+  readonly modelLimitsCustomized?: boolean
+  /** Explicit allocation shared by unoverridden models in the currently selected group. */
+  readonly groupLimitOverride?: ModelLimits
+  /** Explicit group-wide allocations keyed by group ID across the signed-in account. */
+  readonly groupLimitOverrides?: Readonly<Record<string, ModelLimits>>
   /** Upload limits shared with the image form before it reads local files. */
   readonly imageUploadLimits: import('./platform-types.ts').ImageUploadLimits
   /** Recommended time between read-only media task polls. */
   readonly mediaPollIntervalMs?: number
-  /** Explicit allocations for models of the currently selected group; absent entries inherit modelLimits. */
+  /** Explicit allocations for models of the currently selected group; absent entries inherit group or automatic limits. */
   readonly modelLimitOverrides: Readonly<Record<string, ModelLimits>>
+  /** Resolved capacities for models of the currently selected group, keyed by model ID. */
+  readonly effectiveModelLimits?: Readonly<Record<string, EffectiveModelLimit>>
   /** Whether the last automatic balance refresh failed; retained amounts remain visible. */
   readonly balanceStale: boolean
   readonly usage: AccountUsage | null

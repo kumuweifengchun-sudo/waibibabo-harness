@@ -38,6 +38,8 @@
     "packages/*/*/tests/**/*.client.tsx",
     "packages/*/*/tests/**/*.client.ts",
     // Client package outside packages/client with a local CSS module face.
+    "packages/browser-use/browser-use-obscura/src/css-modules.d.ts",
+    "packages/bundle/waibibabo/src/css-modules.d.ts",
     "packages/extensions/ui-cordis/src/css-modules.d.ts",
     "packages/client/tsdown.client.ts",
     "scripts/client-build-environment.ts",
@@ -58,6 +60,7 @@
   ],
   "references": [
     { "path": "./packages/bundle/waibibabo/tsconfig.client.json" },
+    { "path": "./packages/browser-use/browser-use-obscura/tsconfig.client.json" },
     { "path": "./packages/credentials/sub2api-account/tsconfig.client.json" },
     { "path": "./packages/experimental/client-ui-action-cards" },
     { "path": "./packages/experimental/client-ui-creation-recommendations" },

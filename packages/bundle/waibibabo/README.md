@@ -31,6 +31,8 @@ kind: "package-bundle"
 
 账号页面支持邮箱密码、可选双重验证、浏览器授权，以及余额和用量刷新。「模型」设置专用于平台账号，首个功能区是模型分组，可在此选择分组和请求协议，下方可调整容量和推理线路。主界面使用彩色图标，侧栏账号展示自动更新的额度。账号包定义[登录与凭据行为](../../credentials/sub2api-account/README.md)。[桌面升级指南](../../../docs/upgrade-guide/v0.2.2-rc.1/waibibabo-desktop/guide.md) 说明安装标识和数据目录。
 
+客户端内置 HTTP 代理配置（`proxyEnabled`、`proxyHost`、`proxyPort`），默认关闭，开启后默认指向 `127.0.0.1:7897`。用户可在首次启动登录弹窗、账号页或「设置 → 通用」中开关并修改代理 IP 与端口；保存后通过 `@deepseek-ai/dsh-http-proxy` 立即热生效，平台账号接口、模型请求与客户端出站请求均走该代理，本地回环地址自动直连。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 

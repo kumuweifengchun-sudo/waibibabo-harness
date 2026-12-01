@@ -27,11 +27,16 @@ export function gatewayOrigin(value: string): string {
  */
 export function gatewayEndpoints(value: unknown, mainOrigin: string): readonly GatewayEndpoint[] {
   const input = parse(gateways, value)
-  const candidates = [{ name: '', endpoint: input.api_base_url || mainOrigin, description: '' },
-    ...(input.custom_endpoints ?? []), { name: '', endpoint: mainOrigin, description: '' }]
+  const candidates = [{ name: '', endpoint: input.api_base_url || mainOrigin, description: '', required: false },
+    ...(input.custom_endpoints ?? []).map(item => ({ ...item, required: false })),
+    { name: '', endpoint: mainOrigin, description: '', required: true }]
   const result = new Map<string, GatewayEndpoint>()
   for (const item of candidates) {
-    const origin = gatewayOrigin(item.endpoint)
+    let origin: string
+    try { origin = gatewayOrigin(item.endpoint) } catch (error) {
+      if (!item.required && error instanceof AccountError) continue
+      throw error
+    }
     if (!result.has(origin)) result.set(origin, { id: origin as GatewayId, name: item.name, origin,
       description: item.description ?? '', insecure: origin.startsWith('http:') })
   }

@@ -27,6 +27,7 @@ kind: "package-group"
 | 包 | 职责 | ctx 键 |
 |---|---|---|
 | [`browser-use`](browser-use/README.zh.md) | 独占具名 提供方 注册 | `ctx.browserUse` |
+| [`browser-use-obscura`](browser-use-obscura/README.zh.md) | 内置可选 Obscura MCP AI 浏览器组合包 | — |
 
 <a id="related-documentation"></a>
 ## 相关文档

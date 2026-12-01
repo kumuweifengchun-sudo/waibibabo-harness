@@ -1028,6 +1028,8 @@ describe('ModelSelect search', () => {
     expect(search.getAttribute('aria-activedescendant')).toBe(gamma!.id)
     fireEvent.change(search, { target: { value: 'alp' } })
     expect(search.getAttribute('aria-activedescendant')).toBe(screen.getByRole('menuitemradio', { name: 'Alpha' }).id)
+    fireEvent.change(search, { target: { value: 'other gamma' } })
+    expect(screen.getAllByRole('menuitemradio').map(item => item.textContent)).toEqual(['Gamma'])
     fireEvent.change(search, { target: { value: 'zzzz' } })
     expect(search.hasAttribute('aria-activedescendant')).toBe(false)
     fireEvent.keyDown(search, { key: 'Enter' })

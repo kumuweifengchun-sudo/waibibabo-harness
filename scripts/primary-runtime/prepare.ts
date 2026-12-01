@@ -2,7 +2,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { cp } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import extractZip from 'extract-zip'
 import { x as extractTar } from 'tar'
-import { copyPrimaryRuntime, parsePrimaryRuntime, workspaceDependencyPaths, type PrimaryRuntimeManifest } from '@deepseek-ai/dsh-tool-workspace-dependencies'
+import { copyPrimaryRuntime, parsePrimaryRuntime, primaryRuntimeObscuraPath, workspaceDependencyPaths, type PrimaryRuntimeManifest } from '@deepseek-ai/dsh-tool-workspace-dependencies'
 import { acceptsNpmPlatform } from '../npm-platform.ts'
 import lock from './lock.json' with { type: 'json' }
 import { prunePrimaryRuntimePythonTests } from './prune-python-tests.ts'
@@ -106,6 +106,38 @@ export async function downloadNodeRuntime(target: PrimaryRuntimeTarget, destinat
   }
 }
 
+/**
+ * Prepare the locked standalone Obscura headless browser binary and required runtime DLLs.
+ * Drops the parallel `obscura-worker` helper because MCP sessions run inside `obscura mcp` alone.
+ * @param target - Target runtime platform.
+ * @param destination - Directory receiving `obscura` / `obscura.exe` and sibling runtime DLLs.
+ * @param cache - Verified archive cache.
+ * @returns Resolves after extracting and verifying the binary entry point.
+ */
+export async function downloadObscuraRuntime(target: PrimaryRuntimeTarget, destination: string, cache: string): Promise<void> {
+  const artifact = lock.targets[target]
+  const url = `https://github.com/h4ckf0r0day/obscura/releases/download/v${lock.obscuraVersion}/${artifact.obscuraArchive}`
+  const archive = await downloadPrimaryRuntimeAsset(url, artifact.obscuraSha256, cache)
+  const staging = mkdtempSync(join(tmpdir(), 'dsh-obscura-'))
+  try {
+    if (target === 'win-x64') await extractZip(archive, { dir: staging })
+    else await extractTar({ file: archive, cwd: staging })
+    const executable = target === 'win-x64' ? 'obscura.exe' : 'obscura'
+    const worker = target === 'win-x64' ? 'obscura-worker.exe' : 'obscura-worker'
+    if (!existsSync(join(staging, executable))) {
+      throw new Error(`primary runtime: Obscura archive ${artifact.obscuraArchive} omits ${executable}`)
+    }
+    mkdirSync(destination, { recursive: true })
+    for (const entry of readdirSync(staging, { withFileTypes: true })) {
+      if (entry.name === worker) continue
+      cpSync(join(staging, entry.name), join(destination, entry.name), { recursive: true })
+    }
+    if (target !== 'win-x64') chmodSync(join(destination, executable), 0o755)
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
+}
+
 async function pythonArchive(target: keyof typeof lock.targets, cache: string): Promise<string> {
   const artifact = lock.targets[target]
   const filename = `cpython-${lock.pythonVersion}+${lock.pythonRelease}-${artifact.pythonTarget}-install_only_stripped.tar.gz`
@@ -122,11 +154,13 @@ async function pythonArchive(target: keyof typeof lock.targets, cache: string): 
 export function primaryRuntimePayloadDigest(
   target: keyof typeof lock.targets, runtimeLock: typeof lock, pnpmVersion: string | undefined,
 ): string {
-  const { pythonVersion, pythonRelease, nodeVersion, wheels, pythonPackages } = runtimeLock
+  const { pythonVersion, pythonRelease, nodeVersion, obscuraVersion, wheels, pythonPackages } = runtimeLock
   // Identity preserves key order within the selected target, wheel records and distribution map, plus wheel-entry order.
   // Bump format when extraction or assembly changes payload bytes without changing locked inputs.
   return createHash('sha256').update(JSON.stringify({
-    format: 8, target, pythonVersion, pythonRelease, nodeVersion: pnpmVersion === undefined ? undefined : nodeVersion,
+    format: 9, target, pythonVersion, pythonRelease,
+    nodeVersion: pnpmVersion === undefined ? undefined : nodeVersion,
+    obscuraVersion: pnpmVersion === undefined ? undefined : obscuraVersion,
     artifact: runtimeLock.targets[target], wheels, pythonPackages, pnpm: pnpmVersion,
   })).digest('hex')
 }
@@ -223,6 +257,7 @@ export async function preparePrimaryRuntime(options: PreparePrimaryRuntimeOption
         await cp(dirname(pnpmManifest), join(dependencies, 'pnpm'), { recursive: true, dereference: true })
       }
       prunePnpmForeignNativePackages(join(dependencies, 'pnpm'), platform, arch)
+      await downloadObscuraRuntime(target, join(dependencies, 'obscura'), paths.downloads)
     }
     await extractTar({ file: await pythonArchive(target, paths.downloads), cwd: dependencies })
     const manifest: PrimaryRuntimeManifest = {
@@ -231,7 +266,7 @@ export async function preparePrimaryRuntime(options: PreparePrimaryRuntimeOption
       arch,
       payloadDigest: primaryRuntimePayloadDigest(target, lock, pnpmVersion),
       python: lock.pythonVersion,
-      ...(pnpmVersion === undefined ? {} : { node: lock.nodeVersion, pnpm: pnpmVersion }),
+      ...(pnpmVersion === undefined ? {} : { node: lock.nodeVersion, pnpm: pnpmVersion, obscura: lock.obscuraVersion }),
       pythonPackages: lock.pythonPackages,
     }
     const entries = workspaceDependencyPaths(output, manifest)
@@ -277,6 +312,8 @@ export function smokePrimaryRuntime(root: string, environment: NodeJS.ProcessEnv
   execFileSync(entries.python, ['-I', '-B', '-m', 'pip', 'check'], options)
   if (entries.node !== undefined) execFileSync(entries.node, ['-e', `if (process.versions.node !== ${JSON.stringify(manifest.node)}) process.exit(1)`], options)
   if (entries.pnpm !== undefined && entries.node !== undefined) execFileSync(entries.node, [entries.pnpm, '--version'], options)
+  const obscura = primaryRuntimeObscuraPath(root, manifest)
+  if (obscura !== undefined) execFileSync(obscura, ['--version'], options)
 }
 
 if (import.meta.main) {

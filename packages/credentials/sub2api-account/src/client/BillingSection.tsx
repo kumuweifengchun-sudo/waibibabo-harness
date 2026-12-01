@@ -31,7 +31,7 @@ function rechargePayAmount(amount: number, method: PaymentMethod, checkout: Chec
       if (discounted > 0) base = discounted
     }
   }
-  return method.channelId ? (Math.round(base * scale) + Math.ceil(base * method.feeRate * scale / 100)) / scale : base
+  return method.feeRate > 0 ? (Math.round(base * scale) + Math.ceil(base * method.feeRate * scale / 100)) / scale : base
 }
 const validityKey = (unit: string): AccountKey => {
   const normalized = unit.trim().toLowerCase().replace(/s$/u, '')
@@ -257,7 +257,7 @@ function RechargeBatches(props: PlatformProps) {
   const [now, setNow] = useState(Date.now)
   const quote = offer ?? batch
   const payment = batch?.payment
-  const pendingOrder = batch?.payments.find(item => item.part === batch.nextPart && item.status === 'PENDING')
+  const pendingOrder = batch?.payments.find(item => item.part === batch.nextPart && ['PENDING', 'EXPIRED', 'CANCELLED'].includes(item.status))
   const deadline = payment == null ? 0 : Date.parse(payment.expiresAt)
   const showPayment = payment != null && deadline > now
   useEffect(() => {
@@ -267,6 +267,7 @@ function RechargeBatches(props: PlatformProps) {
   }, [deadline, now])
   const last = batches.at(-1)
   const currency = (cents: number) => money(cents / 100, 'CNY')
+  const credit = (cents: number) => money(cents / 100)
   return <PlatformPanel title={t('rechargeBatches')} actions={<div className={css.actions}>
     <Button variant="outline" size="sm" disabled={busy} onClick={() => { void loadRechargeBatches() }}>{t('billingRefresh')}</Button>
     {batches.length === 20 && last && <Button variant="outline" size="sm" disabled={busy}
@@ -307,8 +308,8 @@ function RechargeBatches(props: PlatformProps) {
         <dl className={css.paymentDetails}>
           <dt>{t('billingMethod')}</dt><dd>{quote.channelName}</dd>
           <dt>{t('billingPayAmount')}</dt><dd>{currency(quote.payCents)}</dd>
-          <dt>{t('rechargeCredit')}</dt><dd>{currency(batch?.creditedCents ?? quote.creditCents)}</dd>
-          <dt>{t('rechargeBonus')}</dt><dd>{currency(batch?.awardedBonusCents ?? quote.bonusCents)}</dd>
+          <dt>{t('rechargeCredit')}</dt><dd>{credit(batch?.creditedCents ?? quote.creditCents)}</dd>
+          <dt>{t('rechargeBonus')}</dt><dd>{credit(batch?.awardedBonusCents ?? quote.bonusCents)}</dd>
           {batch && <><dt>{t('rechargePaid')}</dt><dd>{currency(batch.paidCents)}</dd>
             <dt>{t('billingStatus')}</dt><dd>{batch.status === 'OPEN' ? t('rechargeOpen') : statusLabel(batch.status, t)}</dd>
             <dt>{t('billingExpires')}</dt><dd>{date(batch.expiresAt)}</dd></>}

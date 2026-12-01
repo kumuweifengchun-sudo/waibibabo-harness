@@ -776,6 +776,16 @@ describe('prompt and cancel errors', () => {
         details: { reason: 'SUBAGENT_FILE_UNSUPPORTED' },
       },
     })
+    const retainedRejected = await session.prompt([
+      { type: 'retained', sourceSessionId: SID, messageSeq: 1, attachmentId: 'att-1' as never },
+    ], 'queue')
+    expect(retainedRejected).toMatchObject({
+      ok: false,
+      error: {
+        code: 'subagent/attachment-invalid',
+        details: { reason: 'SUBAGENT_FILE_UNSUPPORTED' },
+      },
+    })
     expect(mock.log.requests('subagents/prompt')).toEqual([])
   })
 

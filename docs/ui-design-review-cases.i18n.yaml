@@ -12,8 +12,8 @@
   en: 75120a3fd02294c9
   zh: 498343d7b9b30e46
 /ui-design-principles-and-review-cases/table-of-contents:
-  en: c5680dfc600a7495
-  zh: c76ec05c69f1e93c
+  en: 6f03920d04c88f93
+  zh: 3d0a0a6152353396
 /ui-design-principles-and-review-cases/what-a-review-must-judge:
   en: eeff4a5f5e487908
   zh: 51eab38ccd10190b
@@ -30,14 +30,14 @@
   en: 138392750105bf23
   zh: 2cf34065251d93df
 /ui-design-principles-and-review-cases/combine-the-applicable-standards-first:
-  en: fd2d0f3433eb7e20
-  zh: 2034723f45360e79
+  en: 196af7a6bf27aacc
+  zh: 13bc15974e1b7b43
 /ui-design-principles-and-review-cases/choose-cases-that-expose-a-design-decision:
   en: f8b0f72251aa044f
   zh: a8b05ce5f3da4221
 /ui-design-principles-and-review-cases/principle-examples:
-  en: 7b8a8bdc5acc11d6
-  zh: 96820c11d2e61787
+  en: 68efff41590f542f
+  zh: 2d22a2fa83545ca1
 /ui-design-principles-and-review-cases/1-alignment:
   en: 0cc9d24851a11497
   zh: f05bda4fcdf5deac
@@ -132,14 +132,20 @@
   en: e632805e838b1d3a
   zh: 6bda70ade710d4c0
 /ui-design-principles-and-review-cases/8-control-geometry-and-corner-relationships/example-r3-justified-geometry-differences-between-roles:
-  en: 5137089b3644cfb5
-  zh: e8b0da147f77a63e
+  en: 3d01baee7750c2cd
+  zh: b8e7158ea7c8ff67
+/ui-design-principles-and-review-cases/9-materials-motion-and-rendering-performance:
+  en: 2aa9de0b10ffeea3
+  zh: d8acbd6ef9e1bd87
+/ui-design-principles-and-review-cases/9-materials-motion-and-rendering-performance/example-m1-translucent-chrome-and-spring-motion-over-live-content:
+  en: a6cf408e20ee58d9
+  zh: aa3c9cf1735ad4f8
 /ui-design-principles-and-review-cases/reproduce-and-compare:
   en: ec1ff65e6e15cea6
   zh: 9dc2344aadbbeea7
 /ui-design-principles-and-review-cases/external-references-and-what-dsh-adopts:
-  en: 274dcca699c277ed
-  zh: ecf31d4082bbd309
+  en: a3ec4708926a1fd8
+  zh: 75adf5e665c9d703
 /ui-design-principles-and-review-cases/external-references-and-what-dsh-adopts/codex-a-limited-reference-for-composition:
   en: 38e0bfd3e40da01d
   zh: 87aa406f9138be3e

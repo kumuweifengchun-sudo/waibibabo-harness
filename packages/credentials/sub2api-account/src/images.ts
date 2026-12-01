@@ -1,7 +1,7 @@
 /** Image gateway validation without retaining user prompts or upstream credentials. */
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
-import { AccountError, parse } from './http.ts'
+import { AccountError, parse, platformFailure } from './http.ts'
 import type { ImageOutputId, ImageRequest, ImageResult, ImageUploadLimits } from './platform-types.ts'
 import { imageMime } from './image-mime.ts'
 
@@ -41,11 +41,24 @@ export function imageRequest(input: ImageRequest, limits: ImageUploadLimits): { 
   return { path: '/v1/images/edits', body }
 }
 
+const keepaliveError = z.object({
+  error: z.union([z.string(), z.looseObject({ code: z.string().optional(), type: z.string().optional() })]),
+})
+
 /** Project provider output to safe image URLs without fetching arbitrary URLs on the Host.
  * @param value - Image gateway JSON.
  * @returns previews held by the client until account change or disposal.
  */
 export function imageResult(value: unknown): ImageResult {
+  if ((value === null || typeof value !== 'object' || !('data' in value)) && keepaliveError.safeParse(value).success) {
+    const detail = (value as z.infer<typeof keepaliveError>).error
+    const kind = typeof detail === 'string' ? detail : detail.code ?? detail.type ?? ''
+    const status = /authentication|unauthorized|invalid_api_key/iu.test(kind) ? 401
+      : /invalid_request|moderation|content_policy|bad_request/iu.test(kind) ? 400
+        : /not_found/iu.test(kind) ? 404 : /rate.?limit/iu.test(kind) ? 429 : 502
+    const mapped = platformFailure(status, value)
+    throw mapped.code === 'credentials' && status === 400 ? new AccountError('validation') : mapped
+  }
   const parsed = parse(result, value)
   return { images: parsed.data.map((item) => {
     let source: string

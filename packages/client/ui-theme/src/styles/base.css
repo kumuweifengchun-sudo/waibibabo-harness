@@ -11,10 +11,24 @@
   --dsh-font-family-code-default: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas,
     'Liberation Mono', Menlo, Courier, 'PingFang SC', 'Microsoft YaHei';
   --ds-font-family-code: var(--dsh-font-family-code-default);
-  --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --dsw-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dsw-ease-in: cubic-bezier(0.32, 0, 0.67, 0);
+  --dsw-spring-snappy: linear(
+    0,
+    0.452 7.8%,
+    0.768 16.5%,
+    0.946 25.8%,
+    1.018 35.1%,
+    1.026 44.5%,
+    1.012 58.6%,
+    1.002 76%,
+    1
+  );
+  --dsw-spring-press: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --ds-ease-in-out: var(--dsw-ease-out);
   --ds-transition-duration: 0.2s;
-  --ds-transition-duration-fast: 0.1s;
-  --ds-transition-duration-slow: 0.3s;
+  --ds-transition-duration-fast: 0.12s;
+  --ds-transition-duration-slow: 0.28s;
   --dsw-radius-xs: 4px;
   --dsw-radius-sm: 8px;
   --dsw-radius-md: 12px;

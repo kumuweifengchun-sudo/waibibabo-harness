@@ -308,4 +308,29 @@ describe('Session Controller access', () => {
       code: 'remote-access/denied', details: { action: 'session/projections', reason: 'no-allow' },
     })
   })
+
+  it('refuses a prompt that cites a retained attachment from an inaccessible source Session', async () => {
+    const { ctx } = await harness()
+    await ctx.plugin(TypertGatewayService)
+    guestPolicy(ctx, {
+      role: { name: 'test:prompt-shared', resource: 'session', actions: ['session/prompt'] },
+      resource: { kind: 'session', id: SHARED },
+    })
+    await expect(guestCall(ctx, 'prompt', {
+      request: {
+        requestId: brandString('req-unauth-retained'),
+        sessionId: SHARED,
+        mode: 'queue',
+        content: [{
+          type: 'retained',
+          sourceSessionId: PRIVATE,
+          messageSeq: 1,
+          attachmentId: brandString<AttachmentId>(`sha256:${'34'.repeat(32)}`),
+        }],
+      },
+    })).rejects.toMatchObject({
+      code: 'session/attachment-invalid',
+      details: { reason: 'ATTACHMENT_NOT_AUTHORIZED' },
+    })
+  })
 })

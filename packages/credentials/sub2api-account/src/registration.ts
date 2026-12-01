@@ -16,15 +16,22 @@ const policy = z.object({
 export async function registrationOptions(http: PlatformClient): Promise<RegistrationOptions> {
   const data = parse(policy, await http.request('/api/v1/settings/public'))
   return { enabled: data.registration_enabled, emailVerification: data.email_verify_enabled,
-    registrationCode: data.registration_code_enabled ?? data.invitation_code_enabled ?? false,
+    registrationCode: Boolean(data.registration_code_enabled || data.invitation_code_enabled),
     affiliate: !!data.affiliate_enabled, promo: !!data.promo_code_enabled, notice: data.site_subtitle ?? '',
     captcha: !!(data.turnstile_enabled || data.tencent_captcha_enabled || data.aliyun_captcha_enabled),
     agreements: data.login_agreement_enabled ? data.login_agreement_documents ?? [] : [] }
 }
 
+const terminalAttemptCodes = new Set(['registration-expired', 'registration-code', 'email-exists', 'email-domain'])
+
 /** Keeps the platform's attempt token on the Host between email delivery, resend and signup. */
 export class RegistrationFlow {
   private active?: { id: RegistrationId; email: string; code: string; token: string }
+
+  private clearOnTerminal(error: unknown): never {
+    if (error instanceof AccountError && terminalAttemptCodes.has(error.code)) delete this.active
+    throw error
+  }
 
   private async token(http: PlatformClient, id: RegistrationId, email: string, code: string): Promise<string> {
     if (!z.uuid().safeParse(id).success || !z.email().safeParse(email).success) throw new AccountError('registration-input')
@@ -44,9 +51,11 @@ export class RegistrationFlow {
    */
   async send(http: PlatformClient, id: RegistrationId, email: string, code: string): Promise<number> {
     const token = await this.token(http, id, email, code)
-    return parse(z.object({ countdown: z.number().int().nonnegative() }), await http.request('/api/v1/auth/send-verify-code', {
-      body: { email, registration_code: code, registration_attempt_token: token },
-    })).countdown
+    try {
+      return parse(z.object({ countdown: z.number().int().nonnegative() }), await http.request('/api/v1/auth/send-verify-code', {
+        body: { email, registration_code: code, registration_attempt_token: token },
+      })).countdown
+    } catch (error) { return this.clearOnTerminal(error) }
   }
 
   /** @param http - Account transport. @param input - Confirmed form fields.
@@ -55,11 +64,13 @@ export class RegistrationFlow {
   async submit(http: PlatformClient, input: RegistrationInput): Promise<string | undefined> {
     if (input.password.length < 6) throw new AccountError('registration-input')
     const token = await this.token(http, input.id, input.email, input.registrationCode)
-    const result = parse(z.object({ access_token: z.string().min(1), refresh_token: z.string().optional() }),
-      await http.request('/api/v1/auth/register', { body: { email: input.email, password: input.password, verify_code: input.emailCode,
-        registration_code: input.registrationCode, aff_code: input.affiliate, promo_code: input.promo,
-        registration_attempt_token: token } }))
-    delete this.active
-    return result.refresh_token
+    try {
+      const result = parse(z.object({ access_token: z.string().min(1), refresh_token: z.string().optional() }),
+        await http.request('/api/v1/auth/register', { body: { email: input.email, password: input.password, verify_code: input.emailCode,
+          registration_code: input.registrationCode, aff_code: input.affiliate, promo_code: input.promo,
+          registration_attempt_token: token } }))
+      delete this.active
+      return result.refresh_token
+    } catch (error) { return this.clearOnTerminal(error) }
   }
 }

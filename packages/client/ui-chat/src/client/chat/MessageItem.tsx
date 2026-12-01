@@ -1,9 +1,12 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import type { AttachmentId, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { UserTextFacts } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { IconBranchOutlineRegular, JsonBlock, StateDot, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  Button, FileTypeIcon, IconBranchOutlineRegular, IconCloseOutlineRegular, InlineEditor, JsonBlock, StateDot, TextShimmer,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, UserContentAttachment, UserContentData, UserContentInput,
 } from '../contract/slots.ts'
@@ -322,6 +325,42 @@ export function PendingSubmissionBubble({ submission, loadImage, renderFactorySl
   )
 }
 
+interface EditableAttachmentItem {
+  readonly attachmentId: AttachmentId
+  readonly label: string
+  readonly image?: ImageAttachmentRef
+}
+
+export interface EditedUserMessageInput {
+  readonly text: string
+  readonly retainedAttachmentIds: readonly AttachmentId[]
+}
+
+export interface UserMessageNodeInjected {
+  editMessage?: (seq: number, input: EditedUserMessageInput) => Promise<string | null>
+}
+
+function editableAttachmentsOf(content: readonly unknown[]): EditableAttachmentItem[] {
+  const items: EditableAttachmentItem[] = []
+  let imageIndex = 0
+  for (const block of content) {
+    const candidate = block as { type?: string; attachment?: unknown }
+    if (candidate.type === 'image' && candidate.attachment !== undefined) {
+      imageIndex++
+      const image = (candidate as UserImage).attachment
+      items.push({
+        attachmentId: image.attachmentId,
+        label: image.name ?? `image-${String(imageIndex)}.png`,
+        image,
+      })
+    } else if (candidate.type === 'file' && candidate.attachment !== undefined) {
+      const file = (candidate as UserFile).attachment
+      items.push({ attachmentId: file.attachmentId, label: file.name })
+    }
+  }
+  return items
+}
+
 /**
  * Official user and admitted-steering keyed Chat renderer.
  *
@@ -330,12 +369,109 @@ export function PendingSubmissionBubble({ submission, loadImage, renderFactorySl
  * bubble without asking for it.
  */
 export const UserMessageNodeView = memo(function UserMessageNodeView({
-  node, renderFactorySlot, loadImage, renderSlotChain, t,
-}: ChatNodeViewProps<'user' | 'steering'> & {
+  node, renderFactorySlot, loadImage, renderSlotChain, t, useAccess, editMessage,
+}: ChatNodeViewProps<'user' | 'steering'> & UserMessageNodeInjected & {
   /** Bound by the `user` keyed registration, the only entry that declares the seat. */
   renderSlotChain: PropsRenderSlots<'conversation.chat.user.before'>['renderSlotChain']
 }) {
   const data = node.data
+  const forkAllowed = useAccess('session/fork')
+  const promptAllowed = useAccess('session/prompt')
+  const canEdit = node.kind === 'user' && editMessage !== undefined && forkAllowed && promptAllowed
+  const initialParts = useMemo(() => contentParts(data.content), [data.content])
+  const initialAttachments = useMemo(() => editableAttachmentsOf(data.content), [data.content])
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [retained, setRetained] = useState<readonly EditableAttachmentItem[]>([])
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const openEditor = (): void => {
+    setDraft(initialParts.text)
+    setRetained(initialAttachments)
+    setError(null)
+    setEditing(true)
+  }
+
+  const cancelEditor = (): void => {
+    if (submitting) return
+    setEditing(false)
+    setError(null)
+  }
+
+  const submitEdit = async (): Promise<void> => {
+    if (submitting || editMessage === undefined) return
+    if (draft.trim() === '' && retained.length === 0) return
+    setSubmitting(true)
+    setError(null)
+    const failure = await editMessage(data.seq, {
+      text: draft,
+      retainedAttachmentIds: retained.map(item => item.attachmentId),
+    })
+    setSubmitting(false)
+    if (failure !== null) {
+      setError(failure)
+      return
+    }
+    setEditing(false)
+  }
+
+  if (editing) {
+    const canSubmit = !submitting && (draft.trim() !== '' || retained.length > 0)
+    return (
+      <div className={css.userRow} data-editing-user-message="">
+        <div className={css.editCard}>
+          {retained.length > 0 && (
+            <div className={css.editAttachments}>
+              {retained.map((item) => {
+                const previewUrl = item.image === undefined ? undefined : loadImage.peek?.(item.image)
+                return (
+                  <span key={item.attachmentId} className={css.editAttachmentChip} title={item.label}>
+                    {previewUrl !== undefined
+                      ? <img src={previewUrl} alt="" className={css.editAttachmentThumb} />
+                      : <FileTypeIcon path={item.label} className={css.editAttachmentIcon} />}
+                    <span className={css.editAttachmentName}>{item.label}</span>
+                    <button
+                      type="button"
+                      className={css.editAttachmentRemove}
+                      aria-label={t('message.edit.removeAttachment', { name: item.label })}
+                      disabled={submitting}
+                      onClick={() => {
+                        setRetained(current => current.filter(entry => entry.attachmentId !== item.attachmentId))
+                      }}
+                    >
+                      <IconCloseOutlineRegular size={12} />
+                    </button>
+                  </span>
+                )
+              })}
+            </div>
+          )}
+          <InlineEditor
+            value={draft}
+            label={t('message.edit.input')}
+            onChange={setDraft}
+            onSave={() => { void submitEdit() }}
+            onCancel={cancelEditor}
+            className={css.editInput ?? ''}
+          />
+          {error !== null && <p role="alert" className={css.editError}>{error}</p>}
+          <div className={css.editFooter}>
+            <span className={css.editHint}>{t('message.edit.filesUnchanged')}</span>
+            <div className={css.editActions}>
+              <Button variant="ghost" size="sm" disabled={submitting} onClick={cancelEditor}>
+                {t('message.edit.cancel')}
+              </Button>
+              <Button variant="primary" size="sm" disabled={!canSubmit} onClick={() => { void submitEdit() }}>
+                {t(submitting ? 'message.edit.sending' : 'message.edit.send')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <UserStyleBubble
       node={node}
@@ -352,6 +488,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
           text={text}
           time={data.time}
           clock="start"
+          onEdit={canEdit ? openEditor : undefined}
           className={css.actions}
           t={t}
         />

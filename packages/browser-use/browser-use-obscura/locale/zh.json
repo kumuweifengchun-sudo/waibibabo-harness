@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "AI 浏览器",
+    "description": "启用内置的 Obscura 轻量级无头浏览器，让 AI 浏览、交互、提取网页并截图，无需安装 Chrome。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

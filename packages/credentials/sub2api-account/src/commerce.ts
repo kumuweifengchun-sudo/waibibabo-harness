@@ -91,7 +91,7 @@ export async function paymentLaunch(value: unknown, origin: string): Promise<Pay
   const data = parse(launch, value)
   let paymentUrl: string | null = null
   if (data.client_secret) {
-    if (!data.resume_token) throw new AccountError('protocol')
+    if (!data.resume_token) throw new AccountError('payment-channel')
     const url = new URL(data.intent_id ? '/payment/airwallex' : '/payment/stripe', origin)
     url.searchParams.set('order_id', String(data.order_id))
     url.searchParams.set('resume_token', data.resume_token)

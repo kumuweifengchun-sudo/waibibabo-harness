@@ -25,6 +25,7 @@ Consult the relevant cases when a design relationship is unclear. Ordinary chang
 - [6. Component choice](#component-choice)
 - [7. Icon optics](#icon-optics)
 - [8. Control geometry and corner relationships](#geometry)
+- [9. Materials, motion and rendering performance](#materials-motion)
 - [Reproduce and compare](#reproduce)
 - [External references and what DSH adopts](#references)
 - [Dev Note](#dev-note)
@@ -88,7 +89,7 @@ A review has two independent obligations: honor the applicable DSH rules and exp
 |---|---|---|
 | [Radius standard](ui-radius.md#radius-scale), [nested geometry](ui-radius.md#nested-hover) | Role before size; inset, flush-fill, and independent-child arrangements; curve and documented exceptions | Outer surface, field, hover fill, indicator and clipped edges together |
 | [Web styling](web-styling.md#component-rules) | Semantic colors, typography pairs, hairlines, elevation, menu material and motion | Same-role surfaces across features, both themes, native Desktop backdrop |
-| [Client UI/UX skill](../.agents/skills/dsh-client-ui-ux/SKILL.md) | Component reuse, hierarchy, loading, feedback ownership and window clearance | Loaded/empty/error scenes and the actual surrounding page |
+| [Client UI/UX skill](../.agents/skills/dsh-client-ui-ux/SKILL.md) | Component reuse, Apple HIG clarity/deference/depth, spring motion, blur budget, loading, feedback ownership and window clearance | Loaded/empty/error scenes, live streaming/scrolling responsiveness and the actual surrounding page |
 | [Responsive skill](../.agents/skills/dsh-responsive-ui/SKILL.md) | Space allocation before truncation, input capabilities, focus and primary-action access | Wide, constrained, keyboard and touch use of the same task |
 | [Official artwork skill](../.agents/skills/dsh-official-plugin-artwork/SKILL.md) | Package artwork semantics, optical balance, transparent regions and neighboring references | Plugin artwork in list and detail contexts; action icons remain a separate family |
 | [Error-handling skill](../.agents/skills/dsh-error-handling/SKILL.md#localized-actionable-visible-reports) | Visible failure, retained valid state and a safe next action | Field correction, failed operation and failed query as distinct situations |
@@ -130,6 +131,7 @@ Use these examples to understand a relationship that is unclear. Apply the same 
 | [R1](#case-model-radius) | Radii across container and control roles |
 | [R2](#case-checkbox-radius) | Small selection controls within a form |
 | [R3](#case-automation-radius) | Justified geometry differences between roles |
+| [M1](#case-material-motion) | Translucent chrome and spring motion over live content |
 
 <a id="alignment"></a>
 ## 1. Alignment
@@ -409,6 +411,18 @@ Image: Microsoft Fluent 2, linked from its original source. In DSH, apply the fl
 
 **Correction and acceptance.** Reuse the established control variants. A true pill is an explicit component type; it does not authorize every compact button to use half its height as radius. Compare filters, search, and primary/secondary buttons in one frame. Check hover and focus contours too. Keep a meaningful pill/field distinction where intended rather than forcing equal radii solely because the controls share a row.
 
+<a id="materials-motion"></a>
+## 9. Materials, motion and rendering performance
+
+The [materials and motion reference](../.agents/skills/dsh-client-ui-ux/references/motion-and-materials.md) owns Apple HIG tonal layering, `backdrop-filter` isolation and layer limits, two-track spring motion, compositor-only animation, and `prefers-reduced-motion` behavior. [Web styling](web-styling.md#component-rules) owns the active token definitions.
+
+<a id="case-material-motion"></a>
+### Example M1: Translucent chrome and spring motion over live content
+
+**Scene and relationship.** A docked composer, an open command menu, and streaming conversation cards appear in the same viewport. Adding `backdrop-filter` and `height` transitions to every card causes frame drops during live output and breaks nested submenu blur when an outer container animates `opacity`.
+
+**Correction and acceptance.** Keep repeated conversation, settings, and sidebar rows on opaque or alpha-tinted semantic fills with `0.5px` hairlines and zero `backdrop-filter`; reserve live blur for at most three floating surfaces per viewport (such as top chrome, the composer, and an open `MenuSurface`), isolated on a `z-index: -1` background layer. Animate `transform` and `opacity` only—using compositor damping or CSS `linear()` springs for controls/popups and velocity-carrying physics springs for pointer drag—and verify both `prefers-reduced-motion: reduce` and unclipped portaled popups/focus rings during live updates.
+
 <a id="reproduce"></a>
 ## Reproduce and compare
 
@@ -423,6 +437,7 @@ These are research inputs, not automatically invoked skills or replacements for 
 
 | Reference | Useful contribution | Scope and deliberate limit |
 |---|---|---|
+| [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines) | Clarity, deference, depth, tonal surface hierarchy, concentric superellipses, hairline strokes, restrained translucency and responsive spring motion | Express through DSH `--dsw-*` tokens, sentence-case copy, cross-platform Web/Windows/macOS chrome rules and strict 60/120Hz blur/compositor budgets |
 | [Anthropic frontend-design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md) | Explicit composition, content-specific choices, and rendered self-critique | Its expressive visual direction is not a mandate to restyle a workbench or change DSH typography |
 | [Vercel web-design-guidelines skill](https://github.com/vercel-labs/agent-skills/blob/main/skills/web-design-guidelines/SKILL.md) and [rules](https://github.com/vercel-labs/web-interface-guidelines/blob/main/command.md) | Locate findings in code and cover focus, labels, long content, and interaction | Code compliance alone does not establish alignment or grouping; its title-case advice does not override DSH sentence case |
 | [Impeccable](https://github.com/pbakaus/impeccable/blob/main/.agents/skills/impeccable/SKILL.md), [critique](https://github.com/pbakaus/impeccable/blob/main/.agents/skills/impeccable/reference/critique.md), [polish](https://github.com/pbakaus/impeccable/blob/main/.agents/skills/impeccable/reference/polish.md), [operate](https://github.com/pbakaus/impeccable/blob/main/.agents/skills/impeccable/reference/operate.md) | Separate a task-oriented interface from promotional design; distinguish visual judgment from detector output | Adopt the complete-path inspection and existing-system comparison, not its execution, delegation, or scoring machinery |

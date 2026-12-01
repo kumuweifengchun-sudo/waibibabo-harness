@@ -17,7 +17,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import * as workspaceDependencies from '../src/index.ts'
-import { copyPrimaryRuntime, installPrimaryRuntime, parsePrimaryRuntime, readPrimaryRuntime, resolvePrimaryRuntime, workspaceDependencyPaths, type PrimaryRuntimeManifest } from '../src/index.ts'
+import { copyPrimaryRuntime, installPrimaryRuntime, parsePrimaryRuntime, primaryRuntimeObscuraPath, readPrimaryRuntime, resolvePrimaryRuntime, workspaceDependencyPaths, type PrimaryRuntimeManifest } from '../src/index.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>()
@@ -539,4 +539,19 @@ it.each(['flat', 'legacy'])('rejects pnpm without a Node.js interpreter in %s me
   const { manifest } = await fixture()
   const { node: _node, ...input } = manifest
   expect(() => parsePrimaryRuntime(format === 'legacy' ? legacyManifest(input) : input)).toThrow('invalid metadata')
+})
+
+it('accepts optional obscura metadata and validates its bundled binary path when declared', async () => {
+  const { source, manifest } = await fixture()
+  expect(primaryRuntimeObscuraPath(source, manifest)).toBeUndefined()
+  const withObscura: PrimaryRuntimeManifest = { ...manifest, obscura: '0.2.8' }
+  const binary = primaryRuntimeObscuraPath(source, withObscura)!
+  expect(binary).toBe(join(source, 'dependencies', 'obscura', process.platform === 'win32' ? 'obscura.exe' : 'obscura'))
+  await writeFile(join(source, 'runtime.json'), JSON.stringify(withObscura))
+  await expect(resolvePrimaryRuntime(source)).rejects.toMatchObject(INVALID_PAYLOAD)
+  await mkdir(dirname(binary), { recursive: true })
+  await writeFile(binary, 'obscura')
+  expect(await readPrimaryRuntime(source)).toEqual(withObscura)
+  await expect(resolvePrimaryRuntime(source)).resolves.toBeDefined()
+  expect(() => parsePrimaryRuntime({ ...manifest, obscura: 'not-a-version' })).toThrow('invalid metadata')
 })

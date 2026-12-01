@@ -203,3 +203,44 @@ it('does not replay uncertain purchases or images and keeps the account for reco
   await f.account.getCheckout()
   expect((await f.account.getState()).status).toBe('signed-out')
 })
+
+it('filters non-image platforms, enforces Grok 5-reference cap, skips subpath custom endpoints and maps 200 keepalive errors', async () => {
+  let keepaliveError = false
+  const f = await accountFixture({
+    groups: [
+      { id: 4, name: 'Grok Images', platform: 'grok', allow_image_generation: true },
+      { id: 5, name: 'Gemini Native', platform: 'gemini', allow_image_generation: true },
+      { id: 6, name: 'Antigravity', platform: 'antigravity', allow_image_generation: true },
+    ],
+    feature: (req, res) => {
+      if (req.url === '/api/v1/desktop/gateways') {
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ code: 0, data: {
+          api_base_url: `http://${req.headers.host}`,
+          custom_endpoints: [{ name: 'Antigravity Subpath', endpoint: 'https://api.example.com/antigravity', description: '' }],
+        } }))
+        return true
+      }
+      if (req.url === '/v1/images/generations' && keepaliveError) {
+        res.setHeader('Content-Type', 'application/json')
+        res.end(` \n${JSON.stringify({ error: { type: 'invalid_request_error', message: 'Prompt blocked' } })}`)
+        return true
+      }
+      return false
+    },
+  })
+  const state = await f.account.signInWithPassword('user@example.com', 'password')
+  expect(state.groups.map(g => ({ id: g.id, imageGeneration: g.imageGeneration }))).toEqual([
+    { id: '4', imageGeneration: true },
+    { id: '5', imageGeneration: false },
+    { id: '6', imageGeneration: false },
+  ])
+  const gateways = await f.account.getGateways()
+  expect(gateways.ok).toBe(true)
+  const sixRefs = Array.from({ length: 6 }, (_, i) => ({ id: `r${i}` as ImageReferenceId, name: `r${i}.png`, mime: 'image/png' as const, base64: pixel }))
+  expect(await f.account.generateImages({ groupId: '4' as Sub2apiGroupId, model: 'grok-imagine', prompt: 'edit', count: 1, size: '', references: sixRefs }))
+    .toEqual({ ok: false, error: 'validation' })
+  keepaliveError = true
+  expect(await f.account.generateImages({ groupId: '4' as Sub2apiGroupId, model: 'grok-imagine', prompt: 'bad', count: 1, size: '' }))
+    .toEqual({ ok: false, error: 'validation' })
+})

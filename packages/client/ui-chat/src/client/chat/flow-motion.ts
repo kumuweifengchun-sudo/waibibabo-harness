@@ -13,7 +13,7 @@ const CLOSE_DELAY_MS = 50
 const CLOSE_MS = 110
 const SETTLE_SLACK_MS = 80
 const MOTION_SCOPE = '[data-chat-motion]'
-const EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
+const EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 
 /** Row-local operations supplied by the containing viewport. */
 export interface FlowMotionRows {

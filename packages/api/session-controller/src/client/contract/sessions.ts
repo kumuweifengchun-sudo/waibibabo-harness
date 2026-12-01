@@ -136,6 +136,7 @@ export interface ISessions {
   fork(opts: {
     sessionId: SessionId
     atSeq?: number
+    beforeMessageSeq?: number
     increaseTitle?: boolean
     onCreated?: (childId: SessionId) => void
     /** False refuses source migration; omission preserves the Host default. */

@@ -1054,6 +1054,10 @@ describe('fork', () => {
     b.mock.remote.session.fork.mockResolvedValue(ok({ sessionId: sid('child-2') }))
     await expect(b.svc.fork({ sessionId: sid('source') })).resolves.toBe('child-2')
     expect(b.mock.remote.session.rename).not.toHaveBeenCalled()
+
+    b.mock.remote.session.fork.mockResolvedValue(ok({ sessionId: sid('child-3') }))
+    await expect(b.svc.fork({ sessionId: sid('source'), beforeMessageSeq: 4 })).resolves.toBe('child-3')
+    expect(b.mock.remote.session.fork).toHaveBeenLastCalledWith({ sessionId: sid('source'), beforeMessageSeq: 4 })
   })
 
   it('rejects child rename failure while preserving its catalog row without retaining the child', async ({ bench }) => {

@@ -25,6 +25,7 @@ description: "DSH 设计判断参考：对齐、空间分组、信息层级、�
 - [6. 组件选型](#component-choice)
 - [7. 图标光学](#icon-optics)
 - [8. 控件几何与圆角关系](#geometry)
+- [9. 材质、动效与渲染性能](#materials-motion)
 - [复现与比较](#reproduce)
 - [外部参考与 DSH 的取舍](#references)
 - [开发备注](#dev-note)
@@ -88,7 +89,7 @@ DSH 的视觉审查优先关注对齐与空间分组。先识别任务和语义�
 |---|---|---|
 | [圆角规范](ui-radius.zh.md#radius-scale)、[嵌套几何](ui-radius.zh.md#nested-hover) | 先角色后尺寸；内缩、贴边填色、独立子容器三种关系；曲线与明确例外 | 外层容器、字段、hover 填色、指示块及裁切边缘一起比较 |
 | [Web 样式](web-styling.zh.md#component-rules) | 语义色、字号与行高配对、发丝线、层级阴影、菜单材质、动效 | 跨功能的同角色表面、明暗主题与 Desktop 原生背景 |
-| [客户端 UI/UX skill](../.agents/skills/dsh-client-ui-ux/SKILL.md) | 组件复用、层级、加载、反馈归属、窗口避让 | 加载后／空／错误状态及实际周边页面 |
+| [客户端 UI/UX skill](../.agents/skills/dsh-client-ui-ux/SKILL.md) | 组件复用、Apple HIG 清晰／克制／纵深原则、弹簧动效、模糊预算、加载、反馈归属与窗口避让 | 加载后／空／错误状态、流式输出／滚动流畅度及实际周边页面 |
 | [响应式 skill](../.agents/skills/dsh-responsive-ui/SKILL.md) | 先分配空间再截断、输入能力、焦点、主操作可达性 | 同一任务的宽屏、受限宽度、键盘及触屏使用 |
 | [官方图案 skill](../.agents/skills/dsh-official-plugin-artwork/SKILL.md) | 插件图案语义、光学平衡、透明区域及邻近参照 | 插件图案在列表与详情中的呈现；操作图标属于另一类 |
 | [错误处理 skill](../.agents/skills/dsh-error-handling/SKILL.md#localized-actionable-visible-reports) | 失败可见、保留有效状态、提供安全下一步 | 区分字段纠错、操作失败与查询失败 |
@@ -130,6 +131,7 @@ DSH 的视觉审查优先关注对齐与空间分组。先识别任务和语义�
 | [R1](#case-model-radius) | 不同层级容器与控件的圆角 |
 | [R2](#case-checkbox-radius) | 表单中小型选择控件的轮廓 |
 | [R3](#case-automation-radius) | 不同角色之间有依据的几何差异 |
+| [M1](#case-material-motion) | 动态内容之上的半透明材质与弹簧动效 |
 
 <a id="alignment"></a>
 ## 1. 对齐
@@ -409,6 +411,18 @@ DSH 的视觉审查优先关注对齐与空间分组。先识别任务和语义�
 
 **修正与验收。**复用已有控件变体，真正的胶囊是明确的组件类型，不代表所有紧凑按钮都应使用高度一半作为半径。将筛选、搜索和主次按钮放在同一画面比较，同时检查 hover 与焦点轮廓。预期的胶囊／字段差异可以保留，不能仅因同行就强制圆角相等。
 
+<a id="materials-motion"></a>
+## 9. 材质、动效与渲染性能
+
+[材质与动效参考](../.agents/skills/dsh-client-ui-ux/references/motion-and-materials.md)负责 Apple HIG 灰阶分层、`backdrop-filter` 背景隔离与层数上限、双轨弹簧动效、仅合成器属性动画及 `prefers-reduced-motion` 行为；[Web 样式](web-styling.zh.md#component-rules)负责当前生效的 token 定义。
+
+<a id="case-material-motion"></a>
+### 示例 M1：动态内容之上的半透明材质与弹簧动效
+
+**场景与关系。**固定在底部的输入框、展开的命令菜单与流式对话卡片同时出现在同一视口中。若给每张卡片都加上 `backdrop-filter` 和 `height` 过渡动画，会在实时输出时造成掉帧，且外层容器做 `opacity` 动画时会破坏嵌套子菜单的背景模糊采样。
+
+**修正与验收。**重复出现的对话、设置与侧栏行使用不透明或带透明度的语义填充配 `0.5px` 发丝描边，不加 `backdrop-filter`；实时模糊仅保留给单视口最多三层真正跨滚动内容的浮起表面（如顶栏、输入框与展开的 `MenuSurface`），并隔离在 `z-index: -1` 的独立背景层上。动画仅驱动 `transform` 与 `opacity`——控件与浮层使用合成器阻尼曲线或 CSS `linear()` 弹簧，指针拖拽使用继承初速度的物理弹簧——并在实时更新状态下同时验证 `prefers-reduced-motion: reduce` 降级效果，以及 portal 浮层与键盘焦点未被裁切。
+
 <a id="reproduce"></a>
 ## 复现与比较
 
@@ -423,6 +437,7 @@ DSH 的视觉审查优先关注对齐与空间分组。先识别任务和语义�
 
 | 参考 | 可采用的贡献 | 范围与明确取舍 |
 |---|---|---|
+| [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines) | 清晰、克制与纵深原则，灰阶表面层级、同心超椭圆圆角、发丝线描边、克制的半透明材质与高响应弹簧动效 | 通过 DSH `--dsw-*` token、sentence case 文案、Web／Windows／macOS 跨平台窗口规则及严格的 60/120Hz 模糊与合成器预算落地 |
 | [Anthropic frontend-design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md) | 明确构图、围绕实际内容做选择、观察渲染结果自评 | 表现性视觉方向不意味着应重设工作界面风格或更换 DSH 字体 |
 | [Vercel web-design-guidelines skill](https://github.com/vercel-labs/agent-skills/blob/main/skills/web-design-guidelines/SKILL.md) 与[规则](https://github.com/vercel-labs/web-interface-guidelines/blob/main/command.md) | 定位问题源码，覆盖焦点、标签、长内容与交互 | 代码合规不能证明对齐和分组；其 title case 建议不覆盖 DSH 的 sentence case |
 | [Impeccable](https://github.com/pbakaus/impeccable/blob/main/.agents/skills/impeccable/SKILL.md)、[critique](https://github.com/pbakaus/impeccable/blob/main/.agents/skills/impeccable/reference/critique.md)、[polish](https://github.com/pbakaus/impeccable/blob/main/.agents/skills/impeccable/reference/polish.md)、[operate](https://github.com/pbakaus/impeccable/blob/main/.agents/skills/impeccable/reference/operate.md) | 区分任务型界面与宣传设计，区分视觉判断与检测器输出 | 采用完整路径检查与现有系统比较，不引入其执行、委派或评分机制 |

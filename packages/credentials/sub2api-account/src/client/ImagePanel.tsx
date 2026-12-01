@@ -197,18 +197,22 @@ function SavedImage({ path, downloads, t }: { path: string; downloads: ImageDown
 }
 
 function ImageReferences({ useAccount, usePlatform, addImageReferences, updateImageDraft, t }: PlatformProps) {
-  const limits = useAccount(value => value.view?.imageUploadLimits)
+  const account = useAccount(value => value.view)
+  const limits = account?.imageUploadLimits
   const state = usePlatform(value => value)
   const picker = useRef<HTMLInputElement>(null)
   const labelId = useId()
   const hintId = useId()
   if (limits === undefined) return null
+  const groups = account?.groups.filter(item => item.imageGeneration) ?? []
+  const group = groups.find(item => item.id === state.imageDraft.groupId) ?? groups[0]
+  const maxCount = group?.platform === 'grok' ? Math.min(limits.maxCount, 5) : limits.maxCount
   const references = state.imageDraft.references ?? []
   const busy = state.loading.images || state.loading.imageUploads
   return <section className={styles.field} aria-labelledby={labelId}>
     <div className={styles.sectionHead}>
       <span id={labelId}>{t('imageReferences')}</span>
-      <Button size="sm" variant="outline" disabled={busy || references.length >= limits.maxCount}
+      <Button size="sm" variant="outline" disabled={busy || references.length >= maxCount}
         onClick={() => { picker.current?.click() }}>{t('imageUpload')}</Button>
       <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={busy}
         aria-label={t('imageUpload')} aria-describedby={hintId} onChange={(event) => {
@@ -218,7 +222,7 @@ function ImageReferences({ useAccount, usePlatform, addImageReferences, updateIm
         }} />
     </div>
     <p id={hintId} className={styles.hint}>{t('imageReferenceHint', {
-      count: String(limits.maxCount), size: String(limits.maxBytes / 1024 / 1024),
+      count: String(maxCount), size: String(limits.maxBytes / 1024 / 1024),
     })}</p>
     {state.loading.imageUploads && <p className={styles.hint} role="status">{t('imageReading')}</p>}
     {state.errors.imageUploads !== null && <p className={css.error} role="alert">{t('imageReferenceError')}</p>}

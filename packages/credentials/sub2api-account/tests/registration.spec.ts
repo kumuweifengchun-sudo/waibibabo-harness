@@ -34,3 +34,38 @@ it('registers with one email-bound attempt and keeps website credentials on the 
   })
   expect(f.requests.find(row => row.path === '/api/v1/auth/logout')?.body).toEqual({ refresh_token: 'revoke-me' })
 })
+
+it('honors invitation_code_enabled fallback and discards invalidated attempt tokens on terminal errors', async () => {
+  let attemptCount = 0
+  let failRegisterOnce = true
+  const f = await accountFixture({ feature: (req, res) => {
+    res.setHeader('Content-Type', 'application/json')
+    if (req.url === '/api/v1/settings/public') {
+      res.end(JSON.stringify({ code: 0, data: { registration_enabled: true, email_verify_enabled: false,
+        registration_code_enabled: false, invitation_code_enabled: true } }))
+      return true
+    }
+    if (req.url === '/api/v1/auth/registration-attempts') {
+      attemptCount++
+      res.end(JSON.stringify({ code: 0, data: { attempt_token: `attempt-${attemptCount}` } }))
+      return true
+    }
+    if (req.url === '/api/v1/auth/register') {
+      if (failRegisterOnce) {
+        failRegisterOnce = false
+        res.statusCode = 400
+        res.end(JSON.stringify({ reason: 'REGISTRATION_ATTEMPT_INVALID' }))
+        return true
+      }
+      res.end(JSON.stringify({ code: 0, data: { access_token: 'ok' } }))
+      return true
+    }
+    return false
+  } })
+  expect(await f.account.getRegistrationOptions()).toMatchObject({ ok: true, data: { registrationCode: true } })
+  const id = randomUUID() as RegistrationId
+  const input = { id, email: 'retry@example.com', password: 'example-password', registrationCode: 'inv', affiliate: '', promo: '', emailCode: '' }
+  expect(await f.account.registerAccount(input)).toEqual({ ok: false, error: 'registration-expired' })
+  expect(await f.account.registerAccount(input)).toEqual({ ok: true, data: null })
+  expect(attemptCount).toBe(2)
+})

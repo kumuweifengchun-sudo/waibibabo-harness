@@ -138,7 +138,11 @@ export function ModelSelect(
     }))), [groups])
   const showSearch = choices.length > 4
   const groupIndexes = useMemo(() => groups.map(group => ({
-    group, index: new TextSearchIndex(group.models, model => ({ fuzzy: [model.name, model.id], substring: [model.description] })),
+    group,
+    index: new TextSearchIndex(group.models, model => ({
+      fuzzy: [model.name, model.id],
+      substring: [model.description, group.provider.name],
+    })),
   })), [groups])
   const filteredGroups = useMemo(() => groupIndexes.map(({ group, index }) => ({
     ...group, models: index.search(showSearch ? query : ''),

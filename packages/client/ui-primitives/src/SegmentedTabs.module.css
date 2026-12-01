@@ -15,7 +15,7 @@
   border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-3);
-  transition: transform 180ms ease;
+  transition: transform 240ms var(--dsw-spring-snappy);
   pointer-events: none;
 }
 
@@ -29,7 +29,7 @@
   line-height: 20px;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
-  transition: color 180ms ease;
+  transition: color 150ms var(--dsw-ease-out);
 }
 
 .tab[aria-selected='true'] {
@@ -45,7 +45,7 @@
 }
 
 .tab[aria-selected='true'] {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .tabs[data-size='sm'] {

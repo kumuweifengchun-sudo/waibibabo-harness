@@ -31,6 +31,9 @@ export async function accountFixture(options: {
   webSocket?: boolean
   agentLoop?: boolean
   models?: string[]
+  groupModels?: Readonly<Record<number, string[]>>
+  catalogEndpoint?: boolean
+  catalogRefreshIntervalMs?: number
   legacyModelsOnly?: boolean
   modelMetadata?: Readonly<Record<string, { context_window?: number; max_output_tokens?: number; supported_endpoints?: string[] }>>
   groups?: Array<{ id: number; name: string; platform: string; allow_image_generation?: boolean }>
@@ -57,6 +60,7 @@ export async function accountFixture(options: {
   let replyText = 'Platform model connected.'
   let usageFailure = 0
   let groups = options.groups ?? [{ id: 3, name: 'Standard', platform: options.platform ?? 'openai' }]
+  let groupModels: Record<number, string[]> = { ...options.groupModels }
   const exchangeStarted = Promise.withResolvers<undefined>()
   const releaseExchange = Promise.withResolvers<undefined>()
   const response = (res: ServerResponse, data: unknown, envelope = true) => {
@@ -148,8 +152,24 @@ export async function accountFixture(options: {
       return
     }
     if (path === '/api/v1/desktop/key') {  response(res, { id: 19, group_id: body.group_id, key: 'short-inference-key', expires_at: new Date(Date.now() + 600000).toISOString() }); return }
-    if (!options.legacyModelsOnly && /^\/api\/v1\/desktop\/groups\/\d+\/models$/u.test(path)) {
-      response(res, { data: (options.models ?? ['relay-model']).map(id => ({ id, ...options.modelMetadata?.[id] })) }, false)
+    if (options.catalogEndpoint && path === '/api/v1/desktop/catalog') {
+      const modelsByGroup = Object.fromEntries(groups.map((group) => {
+        const ids = groupModels[group.id] ?? options.models ?? ['relay-model']
+        return [String(group.id), ids.map(id => ({ id, ...options.modelMetadata?.[id] }))]
+      }))
+      const snapshot = { gateways: { api_base_url: origin, custom_endpoints: [] }, groups, models: modelsByGroup }
+      const serialized = JSON.stringify(snapshot)
+      const etag = `"${createHash('sha256').update(serialized).digest('hex').slice(0, 32)}"`
+      res.setHeader('ETag', etag)
+      if (req.headers['if-none-match'] === etag) { res.writeHead(304).end(); return }
+      response(res, snapshot)
+      return
+    }
+    const groupMatch = !options.legacyModelsOnly ? /^\/api\/v1\/desktop\/groups\/(\d+)\/models$/u.exec(path) : null
+    if (groupMatch !== null) {
+      const groupId = Number(groupMatch[1])
+      const ids = groupModels[groupId] ?? options.models ?? ['relay-model']
+      response(res, { data: ids.map(id => ({ id, ...options.modelMetadata?.[id] })) }, false)
       return
     }
     if (path === '/v1/models') {
@@ -242,6 +262,7 @@ export async function accountFixture(options: {
     { id: 'account', name: 'cordis:test-account', config: { platformOrigin: options.issuerOrigin ?? origin,
       accountOrigins: options.accountOrigins ?? (options.issuerOrigin === undefined ? [] : [origin]), productName: 'Waibibabo',
       ...options.productShortName === undefined ? {} : { productShortName: options.productShortName },
+      ...options.catalogRefreshIntervalMs === undefined ? {} : { catalogRefreshIntervalMs: options.catalogRefreshIntervalMs },
       allowLoopbackHttp: true, protocol: options.protocol ?? 'openai-completions',
       ...options.responsesTransport === undefined ? {} : { responsesTransport: options.responsesTransport },
       ...options.responsesIncrementalHistory === undefined ? {} : { responsesIncrementalHistory: options.responsesIncrementalHistory } } },
@@ -268,6 +289,7 @@ export async function accountFixture(options: {
     expireInitialToken: () => { initialTokenLifetime = 1 },
     setReply: (reply: string) => { replyText = reply },
     setGroups: (values: typeof groups) => { groups = values },
+    setGroupModels: (values: Record<number, string[]>) => { groupModels = values },
     failUsage: (status: number) => { usageFailure = status },
     authorization: () => authorization,
   }

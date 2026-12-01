@@ -1,13 +1,16 @@
 {
   "extends": "../../../tsconfig.base.client.json",
   "compilerOptions": { "rootDir": "src", "outDir": "lib/types", "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo", "resolveJsonModule": true },
-  "include": ["src/client", "src/assets.d.ts", "src/product.ts"],
+  "include": ["src/client", "src/assets.d.ts", "src/css-modules.d.ts", "src/product.ts", "src/proxy.ts"],
   "references": [
     { "path": "../../llm/llm" },
     { "path": "../../credentials/sub2api-account/tsconfig.client.json" },
     { "path": "../../../vendor/cordis" },
     { "path": "../../client/locale/tsconfig.client.json" },
+    { "path": "../../client/store" },
+    { "path": "../../client/ui-primitives" },
     { "path": "../../client/ui-renderer" },
+    { "path": "../../client/ui-settings/tsconfig.client.json" },
     { "path": "../../client/ui-sidebar" },
     { "path": "../../client/ui-conversation/tsconfig.client.json" },
     { "path": "../../client/ui-slots" }

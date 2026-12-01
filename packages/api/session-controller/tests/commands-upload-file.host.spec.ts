@@ -22,6 +22,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ApiSessionAgentController } from '../src/agent.ts'
 import { SessionCommandController } from '../src/commands.ts'
 import type { SessionRequestId } from '../src/types.ts'
+import { installSessionReadTestServices } from './test-remote.ts'
 
 const SESSION = brandString<SessionId>('upload-session')
 const IMAGE_LIMITS: ImageAttachmentLimits = {
@@ -774,5 +775,63 @@ describe('Session file uploads', () => {
         code: 'gateway/internal',
         message: 'failed to store file upload: Error: disk unavailable',
       })
+  })
+
+  it('reuses retained image and file attachments from an edited source message and rejects invalid references', async () => {
+    const { ctx, controller, uploads, agent, followup } = await uploadHarness()
+    installSessionReadTestServices(ctx)
+    const sourceSession = ctx.sessions.create(brandString<SessionId>('source-for-edit'), { meta: { cwd: '/workspace' } })
+    const storedFile: FileAttachmentRef = {
+      attachmentId: brandString<AttachmentId>(`sha256:${'ab'.repeat(32)}`),
+      name: 'report.pdf',
+      bytes: 12,
+    }
+    sourceSession.append('turn/start', { turn: 1 })
+    const msgEvent = sourceSession.append('user/message', createUserMessage({
+      content: [
+        { type: 'image', attachment: STAGED_IMAGE },
+        { type: 'file', attachment: storedFile },
+        { type: 'text', text: 'old prompt' },
+      ],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    // Reject missing staged file, invalid messageSeq, missing source session, non-user event, and unknown attachmentId.
+    await expect(controller.prompt(promptRequest([
+      { type: 'retained', sourceSessionId: sourceSession.id, messageSeq: msgEvent.seq, attachmentId: storedFile.attachmentId },
+      { type: 'file', receiptId: brandString<FileUploadReceiptId>('missing-receipt') },
+    ]), USER_SOURCE)).rejects.toMatchObject({ code: 'session/attachment-invalid', details: { reason: 'FILE_NOT_STAGED' } })
+
+    await expect(controller.prompt(promptRequest([
+      { type: 'retained', sourceSessionId: sourceSession.id, messageSeq: -1, attachmentId: storedFile.attachmentId },
+    ]), USER_SOURCE)).rejects.toMatchObject({ code: 'session/attachment-invalid', details: { reason: 'ATTACHMENT_NOT_FOUND' } })
+
+    await expect(controller.prompt(promptRequest([
+      { type: 'retained', sourceSessionId: brandString<SessionId>('absent-session'), messageSeq: 0, attachmentId: storedFile.attachmentId },
+    ]), USER_SOURCE)).rejects.toMatchObject({ code: 'session/attachment-invalid', details: { reason: 'ATTACHMENT_NOT_FOUND' } })
+
+    await expect(controller.prompt(promptRequest([
+      { type: 'retained', sourceSessionId: sourceSession.id, messageSeq: 0, attachmentId: storedFile.attachmentId },
+    ]), USER_SOURCE)).rejects.toMatchObject({ code: 'session/attachment-invalid', details: { reason: 'ATTACHMENT_NOT_FOUND' } })
+
+    await expect(controller.prompt(promptRequest([
+      { type: 'retained', sourceSessionId: sourceSession.id, messageSeq: msgEvent.seq, attachmentId: brandString<AttachmentId>('other-id') },
+    ]), USER_SOURCE)).rejects.toMatchObject({ code: 'session/attachment-invalid', details: { reason: 'ATTACHMENT_NOT_FOUND' } })
+
+    const stagedExtra = await uploads.upload(agent, { data: 'AAAA', name: 'extra.txt' }, new AbortController().signal)
+    await controller.prompt(promptRequest([
+      { type: 'retained', sourceSessionId: sourceSession.id, messageSeq: msgEvent.seq, attachmentId: STAGED_IMAGE.attachmentId },
+      { type: 'retained', sourceSessionId: sourceSession.id, messageSeq: msgEvent.seq, attachmentId: storedFile.attachmentId },
+      { type: 'file', receiptId: stagedExtra.receiptId },
+      { type: 'text', text: 'edited prompt' },
+    ]), USER_SOURCE)
+
+    const admitted = followup.mock.calls[0]?.[0] as UserMessage
+    expect(admitted.content).toEqual([
+      { type: 'image', attachment: STAGED_IMAGE },
+      { type: 'file', attachment: storedFile },
+      { type: 'file', attachment: stagedExtra.file },
+      { type: 'text', text: 'edited prompt' },
+    ])
   })
 })

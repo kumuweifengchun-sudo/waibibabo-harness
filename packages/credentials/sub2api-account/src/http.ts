@@ -9,6 +9,7 @@ const inferencePaths = new Set(['/v1/models', '/v1/images/generations', '/v1/ima
 export interface PlatformRequestOptions {
   method?: string
   token?: string
+  ifNoneMatch?: string
   body?: object | URLSearchParams | FormData
   signal?: AbortSignal
   empty?: boolean
@@ -146,6 +147,34 @@ export class PlatformClient {
     return data
   }
 
+  /** Request a JSON resource with conditional ETag revalidation.
+   * @param path - issuer-relative API path.
+   * @param options - authentication, optional ETag and cancellation.
+   * @returns `{ modified: false }` on HTTP 304, or the unwrapped JSON payload and new ETag.
+   */
+  async requestConditional(path: string, options: PlatformRequestOptions = {}):
+  Promise<{ modified: false } | { modified: true; etag: string | null; data: unknown }> {
+    const response = await this.fetch(path, options)
+    if (response.status === 304) {
+      await response.body?.cancel()
+      return { modified: false }
+    }
+    const bytes = await readPlatformBody(response, options.maxBytes ?? 16 * 1024 * 1024)
+    let data: unknown
+    try { data = JSON.parse(Buffer.from(bytes).toString('utf8')) } catch {
+      if (!response.ok) throw platformFailure(response.status, null)
+      throw new AccountError('protocol')
+    }
+    if (!response.ok) throw platformFailure(response.status, data)
+    const etag = response.headers.get('etag')
+    const envelope = z.object({ code: z.number(), data: z.unknown() }).safeParse(data)
+    if (envelope.success) {
+      if (envelope.data.code !== 0) throw new AccountError('protocol')
+      return { modified: true, etag, data: envelope.data.data }
+    }
+    return { modified: true, etag, data }
+  }
+
   /** Read an authenticated file with a bounded response and no forwarded redirects.
    * @param path - Issuer-relative download route.
    * @param options - Authentication, cancellation and size limit.
@@ -166,10 +195,11 @@ export class PlatformClient {
     const url = new URL(path, this.origin)
     const allowed = url.pathname.startsWith('/api/v1/') || inferencePaths.has(url.pathname)
       || /^\/(?:v1\/images\/tasks|v2\/query\/video_generation)\/[\w.-]+$/u.test(url.pathname)
-      || /^\/v1beta\/models\/[\w.-]+:countTokens$/u.test(url.pathname)
+      || /^\/v1beta\/models\/(?:(?!\.\.)[\w.%:-])+:countTokens$/u.test(url.pathname)
     if (url.origin !== this.origin || !allowed) throw new AccountError('protocol')
     const headers = new Headers({ Accept: 'application/json', 'Accept-Language': 'zh-CN' })
     if (options.token !== undefined) headers.set('Authorization', `Bearer ${options.token}`)
+    if (options.ifNoneMatch !== undefined) headers.set('If-None-Match', options.ifNoneMatch)
     let body: string | FormData | undefined
     if (options.body !== undefined) {
       if (options.body instanceof FormData) body = options.body
@@ -191,7 +221,7 @@ export class PlatformClient {
       if (this.connectedOrigin === origin) { this.connectedOrigin = undefined; this.connections?.changed?.() }
       throw networkFailure(error, signal)
     }
-    const capabilities = ['gateways', 'usage/records', 'usage/stats', 'payment/config', 'payment/checkout-info',
+    const capabilities = ['gateways', 'subscriptions', 'usage/records', 'usage/stats', 'payment/config', 'payment/checkout-info',
       'payment/orders', 'payment/orders/my', 'payment/orders/verify', 'payment/orders/verify-alipay-ledger',
       'payment/recharge-batches', 'payment/recharge-batches/quote', 'invoices', 'invoices/quote']
     const missingFeature = response.status === 404 && capabilities.some(path => url.pathname === `/api/v1/desktop/${path}`)
@@ -203,27 +233,40 @@ export class PlatformClient {
   }
 }
 
-function platformFailure(status: number, data: unknown): AccountError {
+/** Classify an HTTP or embedded gateway error response into a display-safe category.
+ * @param status - HTTP status code, or synthetic status for an in-body gateway error.
+ * @param data - Decoded JSON payload, if available.
+ * @returns categorized failure without raw upstream text.
+ */
+export function platformFailure(status: number, data: unknown): AccountError {
   const failure = z.object({
     error: z.union([z.string(), z.object({ code: z.string().optional(), type: z.string().optional() })]).optional(),
     reason: z.string().optional(),
     code: z.union([z.string(), z.number()]).optional() }).safeParse(data)
   const value = failure.success ? failure.data : undefined
   const code = String(value?.reason ?? (typeof value?.error === 'string' ? value.error : value?.error?.code ?? value?.error?.type) ?? value?.code ?? '')
-  if (code === 'invalid_grant') return new AccountError('authorization')
+  if (code === 'invalid_grant' || code === 'invalid_client') return new AccountError('authorization')
   if (code === 'EMAIL_EXISTS') return new AccountError('email-exists')
   if (/^(REGISTRATION_CODE_|INVITATION_CODE_)/u.test(code)) return new AccountError('registration-code')
   if (/^REGISTRATION_ATTEMPT_/u.test(code)) return new AccountError('registration-expired')
   if (code === 'INVALID_VERIFY_CODE' || code === 'EMAIL_VERIFY_REQUIRED') return new AccountError('email-code')
   if (code === 'VERIFY_CODE_TOO_FREQUENT' || code === 'VERIFY_CODE_MAX_ATTEMPTS') return new AccountError('email-rate')
-  if (code === 'EMAIL_SUFFIX_NOT_ALLOWED' || code === 'EMAIL_DOMAIN_REGISTRATION_LIMIT') return new AccountError('email-domain')
+  if (code === 'EMAIL_SUFFIX_NOT_ALLOWED' || code === 'EMAIL_DOMAIN_REGISTRATION_LIMIT'
+    || code === 'EMAIL_BLOCKED' || code === 'EMAIL_RESERVED') return new AccountError('email-domain')
+  if (code === 'TOTP_INVALID_CODE' || code === 'TOTP_TOO_MANY_ATTEMPTS') return new AccountError('two-factor')
   if (code === 'INVALID_RETURN_URL') return new AccountError('payment-return')
-  if (code === 'INVALID_AMOUNT' || code === 'PAYMENT_CHANNEL_LIMIT_EXCEEDED') return new AccountError('payment-limit')
-  if (code === 'PAYMENT_CHANNEL_UNAVAILABLE' || code === 'INVALID_PAYMENT_CHANNEL') return new AccountError('payment-channel')
+  if (code === 'TOO_MANY_PENDING') return new AccountError('payment-input')
+  if (code === 'INVALID_AMOUNT' || code === 'PAYMENT_CHANNEL_LIMIT_EXCEEDED' || code === 'DAILY_LIMIT_EXCEEDED') {
+    return new AccountError('payment-limit')
+  }
+  if (code === 'PAYMENT_CHANNEL_UNAVAILABLE' || code === 'INVALID_PAYMENT_CHANNEL' || code === 'NO_AVAILABLE_INSTANCE') {
+    return new AccountError('payment-channel')
+  }
   if (code === 'RECHARGE_SPLIT_CHANNEL') return new AccountError('payment-channel')
   if (code === 'RECHARGE_SPLIT_UNAVAILABLE') return new AccountError('payment-limit')
-  if (code === 'ALIPAY_LEDGER_UNAVAILABLE' || code === 'ALIPAY_LEDGER_TOO_OLD') return new AccountError('ledger-unavailable')
-  if (code === 'ALIPAY_LEDGER_RATE_LIMITED') return new AccountError('ledger-rate')
+  if (code === 'ALIPAY_LEDGER_UNAVAILABLE' || code === 'ALIPAY_LEDGER_TOO_OLD'
+    || code === 'ALIPAY_LEDGER_AMBIGUOUS' || code === 'ALIPAY_LEDGER_RECEIPT_USED') return new AccountError('ledger-unavailable')
+  if (code === 'ALIPAY_LEDGER_RATE_LIMITED' || code === 'CANCEL_RATE_LIMITED') return new AccountError('ledger-rate')
   if (code === 'PAYMENT_GATEWAY_ERROR' || code === 'WECHAT_H5_NOT_AUTHORIZED') return new AccountError('payment-gateway')
   if (status >= 500) return new AccountError('server')
   if (/captcha|turnstile/iu.test(code)) return new AccountError('captcha')
@@ -233,6 +276,7 @@ function platformFailure(status: number, data: unknown): AccountError {
   if (/insufficient|balance_not_enough|quota_exceeded/iu.test(code) || status === 402) return new AccountError('balance')
   if (/disabled|not_available|not_allowed/iu.test(code)) return new AccountError('unavailable')
   if (/INVOICE_INVALID|INVOICE_MINIMUM|INVALID_AMOUNT|INVALID_PAYMENT|INVALID_PLAN/iu.test(code) || status === 413 || status === 422) return new AccountError('validation')
+  if (status === 429 || code === 'RATE_LIMITED' || /rate.?limit/iu.test(code)) return new AccountError('busy')
   return new AccountError(status === 400 || status === 403 ? 'credentials' : 'network')
 }
 

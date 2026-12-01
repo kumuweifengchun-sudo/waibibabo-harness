@@ -14,7 +14,7 @@ const sdkPayload = z.object({ contents: z.array(z.unknown()), config: z.object({
  */
 export function geminiTokenCounter(client: PlatformClient, ratio: number, timeoutMs: number) {
   return async (payload: unknown, model: string, inputBudget: number, token: string, signal: AbortSignal): Promise<number | undefined> => {
-    if (ratio === 0 || !/^[\w.-]+$/u.test(model)) return undefined
+    if (ratio === 0 || !/^(?!\.+$)(?!.*\.\.)[\w./:-]+$/u.test(model)) return undefined
     const parsed = sdkPayload.safeParse(payload)
     if (!parsed.success) return undefined
     const { contents, config } = parsed.data
@@ -23,7 +23,7 @@ export function geminiTokenCounter(client: PlatformClient, ratio: number, timeou
     ...config?.tools && { tools: config.tools }, ...config?.toolConfig !== undefined && { toolConfig: config.toolConfig } }
     if (Buffer.byteLength(JSON.stringify(request)) / 3 < inputBudget * ratio) return undefined
     try {
-      const value = await client.request('/v1beta/models/' + model + ':countTokens', {
+      const value = await client.request('/v1beta/models/' + encodeURIComponent(model) + ':countTokens', {
         token, signal, timeoutMs, body: { generateContentRequest: request },
       })
       const counted = z.object({ totalTokens: z.number().int().positive() }).safeParse(value)

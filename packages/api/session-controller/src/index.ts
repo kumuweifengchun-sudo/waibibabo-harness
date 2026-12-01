@@ -472,6 +472,13 @@ export class SessionController extends TypertRemoteService {
     if (request.content.length > 0 && !hasPromptContent(request.content)) {
       throw new RemoteError('gateway/bad-request', 'prompt content must include non-whitespace text or an attachment', {})
     }
+    for (const part of request.content) {
+      if (part.type === 'retained' && !this.ctx.remoteAccess.allows({ kind: 'session', id: part.sourceSessionId })) {
+        throw new RemoteError('session/attachment-invalid', 'Attachment source session is not accessible.', {
+          reason: 'ATTACHMENT_NOT_AUTHORIZED',
+        })
+      }
+    }
     const clientTimeZone = request.clientTimeZone === undefined
       ? undefined
       : canonicalClientTimeZone(request.clientTimeZone)

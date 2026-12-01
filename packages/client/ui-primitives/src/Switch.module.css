@@ -14,10 +14,11 @@
   corner-shape: round;
   background: var(--dsw-alias-border-l3);
   cursor: pointer;
+  transition: background-color 180ms var(--dsw-ease-out);
 }
 
 .switch[aria-checked='true'] {
-  background: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-state-business-primary);
 }
 
 .switch:disabled {
@@ -36,8 +37,11 @@
   height: 16px;
   border-radius: 50%;
   corner-shape: round;
-  background: var(--dsw-alias-label-primary-foreground);
-  transition: transform 120ms ease;
+  background: var(--dsw-alias-label-on-color);
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.18), 0 0 0.5px rgba(0, 0, 0, 0.08);
+  transition:
+    transform 220ms var(--dsw-spring-snappy),
+    background-color 160ms var(--dsw-ease-out);
 }
 
 .switch[aria-checked='false'] .thumb {
@@ -46,4 +50,11 @@
 
 .switch[aria-checked='true'] .thumb {
   transform: translateX(16px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .thumb {
+    transition: none;
+  }
 }

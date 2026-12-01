@@ -1,11 +1,11 @@
 ---
 name: dsh-client-ui-ux
-description: "Design and review DSH user-visible UI: alignment, spacing, icons, visual foundation, geometry and interaction. Use before UI changes in client, experimental and app packages; verify affected rendered results before handoff."
+description: "Design and review DSH user-visible UI following Apple HIG clarity, deference and depth: alignment, spacing, icons, layered materials, geometry, spring motion, interaction and 60/120Hz compositor performance. Use before UI changes in client, experimental and app packages; verify affected rendered results before handoff."
 ---
 
 # DeepSeek Harness UI development
 
-Use this skill as the entry point for UI design and review. It owns the workflow, visual foundation, geometry and interaction guidance; alignment, spacing and icon details live in its references below. Load only the references relevant to the task; examples explain judgment, not coverage.
+Use this skill as the entry point for UI design and review. DSH follows an Apple Human Interface Guidelines (HIG) design direction—clarity, deference to content, and spatial depth—paired with strict 60/120Hz rendering performance. It owns the workflow, visual foundation, geometry, motion/performance guardrails and interaction guidance; alignment, spacing, icon, and material/motion details live in its references below. Load only the references relevant to the task; examples explain judgment, not coverage.
 
 <a id="required-review-loop"></a>
 ## UI change workflow
@@ -25,6 +25,7 @@ These checks apply even to small changes; optional documentation does not make i
 - **Color or opacity:** inspect light and dark themes, including affected foreground/background and state combinations.
 - **Layout, spacing, typography or sizing:** inspect a constrained container and long or wrapping content; check both sides of a changed breakpoint, alignment, clipping and access to actions.
 - **Interaction:** exercise the changed path and affected focus, disabled, loading, error, expanded and overlapping states. Check only states the change can affect, not every possible combination.
+- **Motion, translucent materials or high-frequency views:** verify compositor-only animation (`transform` and `opacity`), `@media (prefers-reduced-motion: reduce)` behavior, isolated backdrop blur within the concurrent-blur limit, and smooth scrolling or live streaming without layout thrashing.
 - **Shared components or global styles:** trace affected consumers and inspect distinct assembled layouts and states; one isolated example cannot establish coverage.
 
 If a required scene is unavailable, state what was not checked, why and how it can be verified; a labeled production-component fixture can provide partial evidence, not an actual-page pass. Do not claim verification complete while required checks remain missing. Run the original applicable tests; source inspection and passing tests alone do not establish the rendered result.
@@ -47,6 +48,7 @@ For layout changes, read the alignment and spacing references. Read the icon ref
 | Semantic groups, inner/outer gaps, repeated rhythm, section separation | [Spacing and grouping](references/spacing.md) |
 | Interface icon selection and artwork; icon buttons and icon-only actions, tooltips, informational hover content, accessible labels and focus | [Icons](references/icons.md) |
 | Color, typography and existing treatments | [Visual foundation](#visual-foundation); [Web styling](../../../docs/web-styling.md) owns tokens/materials |
+| Apple HIG surface hierarchy, translucent materials, spring motion and 60/120Hz performance | [Motion and performance](#motion-and-performance) and [Materials, motion and performance](references/motion-and-materials.md) |
 | Component geometry, nested contours and state fills | [Geometry decisions](#component-geometry); [radius standard](../../../docs/ui-radius.md) owns values and exceptions |
 | Feedback lifetime, loading, overlays, scrolling and platform clearance | [Interaction and feedback](#interaction-and-feedback); [error handling](../dsh-error-handling/SKILL.md) owns failure guarantees |
 | Responsive layout rules, mobile-specific interactions, and truncation/ellipsis rules for components like text and buttons | [Responsive UI](../dsh-responsive-ui/SKILL.md) |
@@ -60,6 +62,7 @@ Extend existing components, containers and interactions when the capability fits
 
 ## Visual foundation
 
+- Apply Apple HIG clarity, deference and depth to new and touched UI: separate canvas backgrounds, inset grouped cards and floating overlays through quiet tonal layering and `0.5px` DPR-aware hairlines rather than heavy borders, saturated chrome or decorative clutter. Untouched existing UI migrates incrementally; keep active `ui-theme` stylesheet checks passing and update `ui-theme` tokens, [Web styling](../../../docs/web-styling.md) and owning stylesheet specs together when an authorized theme change updates global materials.
 - Reuse tokens, values and complete treatments from the target page or nearest established sibling before adding literals; Plugins is the usual full-page reference.
 - Verify colors in light and dark themes; keep ink/background pairs readable, especially dimmed text.
 - Feature CSS you add or change uses **font weight ≤500**; emphasize with size or ink. ui-theme markdown typography tokens are the exception.
@@ -78,6 +81,16 @@ Choose component role and size variant, then its container relationship. Compare
 Keep fills, strokes and overlays geometrically stable across hover, pressed, selected, loading and disabled states. Reuse [card/elevation materials](../../../docs/ui-radius.md#settings-cards): shadows already include neutral hairlines; retain semantic state-colored borders without doubling neutral edges.
 
 Compare related controls, including small selection controls, at actual size in affected themes/states and relevant long-label/narrow layouts. Static checks reject unsupported declarations; rendered comparison judges fit. Consult [geometry cases](../../../docs/ui-design-review-cases.md#geometry) when needed. Apply to scoped changes, not bulk restyling.
+
+<a id="motion-and-performance"></a>
+## Motion and performance
+
+Read [Materials, motion and performance](references/motion-and-materials.md) before changing theme motion tokens, translucent surfaces, shared control transitions, gesture physics or scrolling/streaming views. Every visual polish or Apple-style refinement must preserve 60/120Hz responsiveness:
+
+- **Two-track spring motion (no external animation libraries):** drive control and overlay micro-interactions (button press feedback, `Switch`, `SegmentedControl` indicator, anchored `Menu` and `Modal` entry/exit) on the compositor thread with responsive damping curves (`cubic-bezier(0.22, 1, 0.36, 1)`) or CSS `linear(...)` spring approximations; drive interruptible pointer gestures (floating panels, rubber-banding, swipe/drawer release) with velocity-carrying semi-implicit Euler springs ([`spring.ts`](../../../packages/client/ui-dockkit/src/engine/spring.ts)) and Web Animations API (`element.animate`).
+- **Compositor-only properties:** animate `transform` and `opacity` only. Never transition `width`, `height`, `top`, `left`, `padding`, `margin`, `border-radius`, `box-shadow` or `backdrop-filter`. Coordinate coupled disclosure height and scroll compensation on a single `requestAnimationFrame` clock ([`flow-motion.ts`](../../../packages/client/ui-chat/src/client/chat/flow-motion.ts)) and restrict list layout transitions to viewport-intersecting rows ([`AnimatedRows.tsx`](../../../packages/client/ui-primitives/src/AnimatedRows.tsx)).
+- **Translucent material budget:** reserve live `backdrop-filter` blur for surfaces that genuinely cross scrolling content (top chrome, docked/floating composer, open `MenuSurface` and popovers), capping simultaneous live-blurred layers at three per viewport. Isolate `backdrop-filter` on a `z-index: -1` background layer ([`MenuSurface.module.css`](../../../packages/client/ui-primitives/src/MenuSurface.module.css)) instead of an opacity-animated ancestor, and keep repeated transcript, sidebar and settings rows free of `backdrop-filter` and large multi-layer shadows.
+- **Streaming and reduced-motion parity:** preserve frame-batched streaming updates ([`notifier.ts`](../../../packages/api/session-controller/src/client/sessions/notifier.ts)) and incremental Markdown/code block freezing so token generation never stalls active animations. Honor `@media (prefers-reduced-motion: reduce)` across all CSS and script-driven motion.
 
 ## Interaction and feedback
 

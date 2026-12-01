@@ -1,13 +1,57 @@
-/** Product-wide validation guidance, independent of workspace instructions and agent personas. */
+/** Product-wide validation guidance and live HTTP proxy routing for WSS. @module */
 
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Volatile } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
+import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy'
+import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import Schema from '@deepseek-ai/schemastery'
+import {
+  DEFAULT_CLIENT_PROXY_HOST,
+  DEFAULT_CLIENT_PROXY_PORT,
+  formatClientProxyUrl,
+  type ClientProxySettings,
+} from './proxy.ts'
+
+export {
+  DEFAULT_CLIENT_PROXY_HOST,
+  DEFAULT_CLIENT_PROXY_PORT,
+  WAIBIBABO_SETTINGS_NAMESPACE,
+  formatClientProxyUrl,
+  isValidClientProxyHost,
+  isValidClientProxyPort,
+  type ClientProxySettings,
+} from './proxy.ts'
 
 /** Host plugin name. */
 export const name = 'waibibabo'
 
 /** Prompt registry used by every agent in the desktop composition. */
 export const inject = ['systemPrompt']
+
+/** Input accepted before Schemastery defaults are applied. */
+export interface ConfigInput {
+  proxyEnabled?: boolean
+  proxyHost?: string
+  proxyPort?: number
+}
+
+/** Loader-resolved configuration with live volatile proxy controls. */
+export interface PluginConfig {
+  proxyEnabled: Volatile<boolean>
+  proxyHost: Volatile<string>
+  proxyPort: Volatile<number>
+}
+
+/** Configuration accepted by the WSS product plugin. */
+export type Config = PluginConfig
+
+/** Validated configuration schema with live-editable proxy defaults (`127.0.0.1:7897`). */
+export const Config: Schema<ConfigInput, PluginConfig> = Schema.object({
+  proxyEnabled: Schema.boolean().default(false).volatile(),
+  proxyHost: Schema.string().default(DEFAULT_CLIENT_PROXY_HOST).volatile(),
+  proxyPort: Schema.number().step(1).min(1).max(65535).default(DEFAULT_CLIENT_PROXY_PORT).volatile(),
+})
 
 const VALIDATION_POLICY = `WSS 默认验证策略：
 - 按本次修改的影响范围和风险选择最小有效验证，不因仓库规模或通用检查清单自动扩大任务。
@@ -20,10 +64,27 @@ const VALIDATION_POLICY = `WSS 默认验证策略：
 以上是默认成本控制策略，不放宽安全与权限要求，也不取消用户明确要求的验收、发布或 CI 检查。`
 
 /**
- * Publish validation consent rules even when a complete persona suppresses optional context.
- * @param ctx - product context providing the shared prompt registry.
+ * Snapshot the current live client proxy settings.
+ * @param config - Loader-resolved plugin configuration.
+ * @returns plain proxy settings object.
  */
-export function apply(ctx: Context): void {
+export function snapshotClientProxySettings(config?: PluginConfig): ClientProxySettings {
+  if (config === undefined) {
+    return { proxyEnabled: false, proxyHost: DEFAULT_CLIENT_PROXY_HOST, proxyPort: DEFAULT_CLIENT_PROXY_PORT }
+  }
+  return {
+    proxyEnabled: config.proxyEnabled.get(),
+    proxyHost: config.proxyHost.get(),
+    proxyPort: config.proxyPort.get(),
+  }
+}
+
+/**
+ * Publish validation consent rules and manage the live process-wide HTTP proxy override.
+ * @param ctx - product context providing the shared prompt registry.
+ * @param config - optional validated proxy configuration; defaults keep proxy disabled.
+ */
+export async function apply(ctx: Context, config?: PluginConfig): Promise<void> {
   ctx.systemPrompt.context({
     name: 'waibibabo:validation-policy',
     order: ctx.systemPrompt.getContextOrder('APPROVAL_POLICY'),
@@ -31,4 +92,82 @@ export function apply(ctx: Context): void {
     interpolate: false,
     required: true,
   })
+  // Dedicated UI lives in General Settings and the sign-in/account view; hide auto-generated plugin forms.
+  ctx.inject(['settings'], (child) => {
+    child.effect(() => child.settings.configure({ auto: false }, ctx.fiber))
+  })
+
+  let activeProxyUrl: string | undefined
+  let disposeActiveProxy: (() => Promise<void>) | undefined
+  let tail: Promise<void> = Promise.resolve()
+  let disposed = false
+
+  const applyProxyNow = async (): Promise<void> => {
+    const current = snapshotClientProxySettings(config)
+    const desiredUrl = current.proxyEnabled
+      ? formatClientProxyUrl(current.proxyHost, current.proxyPort)
+      : undefined
+    if (current.proxyEnabled && desiredUrl === undefined) {
+      ctx.logger.warn('waibibabo: ignoring invalid client proxy host/port configuration')
+    }
+    if (desiredUrl === activeProxyUrl) return
+    if (disposeActiveProxy !== undefined) {
+      const previous = disposeActiveProxy
+      disposeActiveProxy = undefined
+      activeProxyUrl = undefined
+      await previous()
+    }
+    if (disposed || desiredUrl === undefined) return
+    const envValues: Record<string, string | undefined> = {
+      HTTP_PROXY: desiredUrl,
+      HTTPS_PROXY: desiredUrl,
+      NO_PROXY: process.env.NO_PROXY ?? process.env.no_proxy,
+    }
+    const nextDispose = await installProxyFromEnvironment(
+      {
+        get(key: string) {
+          const value = envValues[key]
+          return value === undefined ? undefined : { value }
+        },
+      },
+      (message) => { ctx.logger.warn(`waibibabo: ${message}`) },
+    )
+    if (disposed) {
+      await nextDispose()
+      return
+    }
+    disposeActiveProxy = nextDispose
+    activeProxyUrl = desiredUrl
+  }
+
+  const enqueueReconcile = (): Promise<void> => {
+    const next = tail.then(async () => {
+      if (disposed) return
+      await applyProxyNow()
+    })
+    tail = next.catch((error: unknown) => {
+      ctx.logger.warn(`waibibabo: failed to apply client proxy setting: ${String(error)}`)
+    })
+    return next
+  }
+
+  ctx.effect(() => async () => {
+    disposed = true
+    await tail
+    if (disposeActiveProxy !== undefined) {
+      const previous = disposeActiveProxy
+      disposeActiveProxy = undefined
+      activeProxyUrl = undefined
+      await previous()
+    }
+  }, 'waibibabo: client proxy lifecycle')
+
+  ctx.on('loader/volatile-update', () => {
+    void enqueueReconcile()
+  })
+
+  // Apply persisted startup proxy before apply() settles so initial platform requests use it immediately.
+  if (config !== undefined && config.proxyEnabled.get()) {
+    await enqueueReconcile()
+  }
 }

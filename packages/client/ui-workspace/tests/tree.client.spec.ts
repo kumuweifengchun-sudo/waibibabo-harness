@@ -1013,3 +1013,44 @@ it('leaves unnamed history titles empty for locale-owned row labels', () => {
   const sessions = list(item)
   expect(deriveFlat(sessions, [item.id], noRows, noAttention)[0]?.title).toBe('')
 })
+
+it('counts concurrent running models across nested subagent trees, guards cycles, and tracks collapsed group activity', () => {
+  const root = { ...summary('root', 10), running: true }
+  const sub1 = { ...summary('sub1', 11), parentId: root.id, origin: 'subagent' as const, running: true }
+  const sub2 = { ...summary('sub2', 12), parentId: root.id, origin: 'subagent' as const, running: false }
+  const grand = { ...summary('grand', 13), parentId: sub2.id, origin: 'subagent' as const, running: true }
+  const idlePeer = summary('idle-peer', 9)
+  const sessions: SessionListState = {
+    ...list(root, sub1, sub2, grand, idlePeer),
+    projectionsBySession: {
+      [root.id]: catalog('sub1', 'sub2'),
+      [sub2.id]: catalog('grand', 'root'),
+    },
+  }
+  const collapsed = deriveGroups(
+    sessions,
+    [workspace('ws', ['root', 'sub1', 'sub2', 'grand', 'idle-peer'])],
+    noRows,
+    noAttention,
+    view([]),
+  )
+  expect(collapsed[0]).toMatchObject({
+    expanded: false,
+    runningSessionCount: 1,
+    sessions: [],
+  })
+
+  const expanded = deriveGroups(
+    sessions,
+    [workspace('ws', ['root', 'sub1', 'sub2', 'grand', 'idle-peer'])],
+    noRows,
+    noAttention,
+    view(['ws']),
+  )
+  expect(expanded[0]?.sessions[0]).toMatchObject({
+    id: root.id,
+    running: true,
+    runningSubagentCount: 1,
+    runningModelCount: 3,
+  })
+})

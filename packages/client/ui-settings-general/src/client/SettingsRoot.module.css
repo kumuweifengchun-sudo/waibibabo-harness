@@ -35,6 +35,7 @@
   font-family: inherit;
   font-size: 14px;
   line-height: 22px;
+  transition: background-color 140ms var(--dsw-ease-out);
 }
 
 @media (hover: hover) {
@@ -79,6 +80,7 @@
   inset: var(--dsh-frame-chrome-top, 0px) 0 0;
   background: var(--dsw-alias-bg-mask-1);
   backdrop-filter: var(--dsw-mask-blur);
+  animation: settingsMaskEnter 180ms var(--dsw-ease-out);
 }
 
 /* Settings uses a shared 800×800 panel; longer sections scroll
@@ -108,6 +110,7 @@
   overflow: hidden;
   background: var(--dsw-alias-bg-layer-2);
   box-shadow: var(--dsw-elevation-prominent);
+  animation: settingsPanelEnter 220ms var(--dsw-spring-snappy);
   /* Elevated surface: the scrollbar thumb takes the l2 elevation tokens.
      Declared on the panel rather than the scrolling `.options` child so the
      elevation choice sits with the surface; the custom properties inherit
@@ -121,8 +124,8 @@
   outline: none;
 }
 
-/* Nav rail (figma .Setting-nav 501:29958): the 188px track's cells, pad
-   (12,0), no own fill — the panel white shows through. */
+/* Nav rail (figma .Setting-nav 501:29958): macOS System Settings tonal sidebar
+   column with a 0.5px hairline seam against the options pane. */
 .nav {
   grid-area: nav;
   min-width: 0;
@@ -131,6 +134,8 @@
   flex-direction: column;
   padding: 10px 12px 0;
   box-sizing: border-box;
+  background: var(--dsw-specific-sidebar-fill);
+  border-right: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 /* Title row (figma 501:29959): 16/500 lh24, at the rail's 24px text inset.
@@ -143,6 +148,8 @@
   line-height: 24px;
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
+  background: var(--dsw-specific-sidebar-fill);
+  border-right: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 /* Cell stack (figma 501:29961): gap 4. */
@@ -173,6 +180,7 @@
   font-weight: 400;
   color: var(--dsw-alias-label-primary);
   text-align: left;
+  transition: background-color 120ms var(--dsw-ease-out);
 }
 
 @media (hover: hover) {
@@ -233,6 +241,7 @@
   background: transparent;
   cursor: pointer;
   color: var(--dsw-alias-label-primary);
+  transition: background-color 120ms var(--dsw-ease-out);
 }
 
 @media (hover: hover) {
@@ -280,6 +289,8 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+    background: transparent;
+    border-right: none;
   }
 
   :global(html:not([data-windows-titlebar]):not([data-platform='darwin'])) .header {
@@ -289,6 +300,9 @@
 
   :global(html:not([data-windows-titlebar]):not([data-platform='darwin'])) .nav {
     padding: 0;
+    background: transparent;
+    border-right: none;
+    border-bottom: 0.5px solid var(--dsw-alias-border-l2);
   }
 
   /* The strip runs edge to edge and pads its own ends, so the first cell lines
@@ -340,3 +354,33 @@
    ui-web base.css's `body > :not(#root)` subtraction covers it wherever it
    overlaps a chrome row's drag — including above every column, which an in-root
    overlay could not promise once a chrome row declares drag itself. */
+
+@keyframes settingsMaskEnter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes settingsPanelEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger,
+  .navCell,
+  .close {
+    transition: none;
+  }
+
+  .mask,
+  .panel {
+    animation: none;
+  }
+}

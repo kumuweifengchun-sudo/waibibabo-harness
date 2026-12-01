@@ -14,7 +14,7 @@ import { IconClockOutlineMedium, IconLayersOutlineMedium, IconListPenOutlineMedi
 import remote from '@deepseek-ai/dsh-sub2api-account/remote'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { AccountView, PlatformResult } from '../types.ts'
-import { accountModelProvider, selectableProvider } from '../model-provider.ts'
+import { accountProviderFilterSnapshot, selectableProvider } from '../model-provider.ts'
 import { AccountContent, AccountGate, AccountLauncher, AccountSection, type AccountInjected, type ClientAccountState } from './AccountSection.tsx'
 import { en, zh } from './locales.ts'
 import { UsageOverlay, UsageSection } from './UsageSection.tsx'
@@ -40,7 +40,7 @@ export function apply(ctx: Context): void {
     scope.effect(() => scope.modelDirectories.registerProviderFilter({
       getSnapshot: () => {
         const view = source.getSnapshot().view
-        return view?.status === 'signed-in' ? accountModelProvider(view) : false
+        return view?.status === 'signed-in' ? accountProviderFilterSnapshot(view) : false
       },
       subscribe: listener => source.subscribe(listener),
     }, selectableProvider), 'sub2api-account: selectable model providers')
@@ -118,11 +118,13 @@ export function apply(ctx: Context): void {
         refresh: async () => { await run(() => account.refresh()) },
         setAccountOrigin: async (origin) => { await run(() => account.setAccountOrigin(origin)) },
         selectGroup: async (group) => { await run(() => account.selectGroup(group)) },
+        setGroupVisibility: async (group, visible) => { await run(() => account.setGroupVisibility(group, visible)) },
         showLogin: (visible) => { publish({ loginVisible: visible }) },
         showUsage: (visible) => { publish({ usageVisible: visible }) },
         setProtocol: async (group, model, protocol) => { await run(() => account.setModelProtocol(group, model, protocol)) },
         setTransport: async (group, model, transport) => { await run(() => account.setModelTransport(group, model, transport)) },
         setModelLimits: async (limits) => { await run(() => account.setModelLimits(limits)) },
+        setGroupLimitOverride: async (group, limits) => { await run(() => account.setGroupLimitOverride(group, limits)) },
         setModelLimitOverride: async (group, model, limits) => { await run(() => account.setModelLimitOverride(group, model, limits)) },
         loadUsage: async (query) => {
           const user = source.getSnapshot().view?.profile?.id
@@ -153,7 +155,10 @@ export function apply(ctx: Context): void {
       const platform = createPlatformClient(account, operations, scope.fileActions, scope.remote.sub2apiMedia)
       const native = platform.injected
       scope.slots.registerFactory({ name: 'sub2api.account.content', scope: 'root', locale: 'sub2api.account',
-        children: { 'sub2api.account.brand': { kind: 'single', scope: 'root' } }, inject: () => operations }, AccountContent)
+        children: {
+          'sub2api.account.brand': { kind: 'single', scope: 'root' },
+          'sub2api.account.network': { kind: 'single', scope: 'root' },
+        }, inject: () => operations }, AccountContent)
       scope.remoteAccess.whenAccess('sub2apiAccount/watch', function* () {
         const stream = scope.remote.$stream<AccountView>({ name: 'sub2api-account', open: signal => account.watch(signal), ended: () => new Error('Account stream ended') })
         const subscription = new AbortController()

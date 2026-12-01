@@ -1,4 +1,5 @@
 import type { AssistantNodeInjected } from '../src/client/chat/AssistantNodeView.tsx'
+import type { UserMessageNodeInjected } from '../src/client/chat/MessageItem.tsx'
 import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import { apply as applyMenus, inject as injectMenus } from '@deepseek-ai/dsh-client-ui-context-menu/client'
 // @vitest-environment jsdom
@@ -86,12 +87,14 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
   )
   runtime.remote.provideNamespaces({ session: { openWorkspacePath } })
   const openSession = vi.fn<(id: SessionId) => void>()
+  const archiveSession = vi.fn<(id: SessionId) => Promise<void>>(() => Promise.resolve())
   runtime.ctx.provide('uiWorkspace', {
     openWorkspace: vi.fn(async (_workspaceId: WorkspaceId, beforeOpen: (id: SessionId) => void) => {
       beforeOpen(ROOT)
       openSession(ROOT)
     }),
     openSession,
+    archiveSession,
   } as never)
   const session = sessionFakeFor()
   await runtime.sessions.add({
@@ -140,7 +143,8 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
       return preference as LinkOpeningRowInjected
     },
     runtime, chat, chatSettings, browserAvailable,
-    layout, openWorkspacePath, sidebarRight, sidebarRightTabs, session, chatViewApi, chatFlowApi, rootReference, openSession,
+    layout, openWorkspacePath, sidebarRight, sidebarRightTabs, session,
+    chatViewApi, chatFlowApi, rootReference, openSession, archiveSession,
   }
 }
 
@@ -549,6 +553,47 @@ describe('Chat inject API', () => {
     expect(loaded).toEqual(expect.any(String))
     expect(b.session.readAttachment).toHaveBeenCalledWith(ATTACHMENT)
     expect(injected.loadImage.peek?.(ATTACHMENT)).toBe(loaded)
+
+    // User message editMessage injection: forks before message seq, prompts child, opens child, archives predecessor.
+    const childId = 'edited-child' as SessionId
+    const childSession = sessionFakeFor()
+    await b.runtime.sessions.add({ id: childId, summary: { title: 'R', displayTitle: 'R', cwd: '/proj' }, session: childSession })
+    const forkSpy = vi.spyOn(b.runtime.sessions, 'fork').mockResolvedValue(childId)
+    const userEntry = b.runtime.slots.entries('conversation.chat.node').find(item => item.options.key === 'user')!
+    const userInjected = userEntry.inject!(ROOT as never) as UserMessageNodeInjected
+
+    expect(await userInjected.editMessage!(12, {
+      text: 'edited text',
+      retainedAttachmentIds: [ATTACHMENT.attachmentId],
+    })).toBeNull()
+    expect(forkSpy).toHaveBeenCalledWith({ sessionId: ROOT, beforeMessageSeq: 12 })
+    expect(childSession.prompt).toHaveBeenCalledWith([
+      { type: 'retained', sourceSessionId: ROOT, messageSeq: 12, attachmentId: ATTACHMENT.attachmentId },
+      { type: 'text', text: 'edited text' },
+    ], 'queue')
+    expect(b.openSession).toHaveBeenCalledWith(childId)
+    expect(b.archiveSession).toHaveBeenCalledWith(ROOT)
+
+    // Attachment-only edit omits blank text block; prompt rejection archives unused child and returns message.
+    childSession.prompt.mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'session/attachment-invalid', message: 'rejected image', details: { reason: 'BAD' } } as never,
+    })
+    expect(await userInjected.editMessage!(12, {
+      text: '   ',
+      retainedAttachmentIds: [ATTACHMENT.attachmentId],
+    })).toBe('rejected image')
+    expect(childSession.prompt).toHaveBeenLastCalledWith([
+      { type: 'retained', sourceSessionId: ROOT, messageSeq: 12, attachmentId: ATTACHMENT.attachmentId },
+    ], 'queue')
+    expect(b.archiveSession).toHaveBeenCalledWith(childId)
+
+    // Thrown Error and non-Error values return readable failure text.
+    forkSpy.mockRejectedValueOnce(new Error('fork unavailable'))
+    expect(await userInjected.editMessage!(12, { text: 'retry', retainedAttachmentIds: [] })).toBe('fork unavailable')
+    forkSpy.mockRejectedValueOnce('raw failure')
+    expect(await userInjected.editMessage!(12, { text: 'retry', retainedAttachmentIds: [] })).toBe('raw failure')
+
     await b.runtime.dispose()
   })
 })

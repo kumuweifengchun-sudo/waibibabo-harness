@@ -2,10 +2,13 @@
   "nodeVersion": "24.21.0",
   "pythonVersion": "3.12.14",
   "pythonRelease": "20260901",
+  "obscuraVersion": "0.2.8",
   "targets": {
     "win-x64": {
       "nodeArchive": "win-x64.zip",
       "nodeSha256": "158f7685b44de51f6c0df1d153526cbcd3e1bc739a8dfc607721cef75de9e541",
+      "obscuraArchive": "obscura-x86_64-windows-stealth.zip",
+      "obscuraSha256": "3943fb58ec44705a11049dc2366fec8b634edc4405b3a3970f060b45cd9137c7",
       "pythonTarget": "x86_64-pc-windows-msvc",
       "pythonSha256": "7c45c9622400d578709a9b2cddbe8124cc21d382409d9f13406d706d28e31b14",
       "wheels": [
@@ -30,6 +33,8 @@
     "mac-arm64": {
       "nodeArchive": "darwin-arm64.tar.gz",
       "nodeSha256": "bed7eea5325e1108f32ce5228ddd6a5f0f08a499ee42aa7442aea583702f6057",
+      "obscuraArchive": "obscura-aarch64-macos-stealth.tar.gz",
+      "obscuraSha256": "4ca40ef7bf9aac3b24646bc10f4e27df942bf269a2e7918e8ecf3ec9c84ed64b",
       "pythonTarget": "aarch64-apple-darwin",
       "pythonSha256": "81a359f1cfadd4da11766534c5913791cea55f26e1bb902cacd2a531bb1e4b2b",
       "wheels": [
@@ -54,6 +59,8 @@
     "mac-x64": {
       "nodeArchive": "darwin-x64.tar.gz",
       "nodeSha256": "1462cb3b3046b815cf8ea436d3da450ec1a9f11dac7e5a46b0ada5305d7e8097",
+      "obscuraArchive": "obscura-x86_64-macos-stealth.tar.gz",
+      "obscuraSha256": "2dd3e73023e6ecc94b5130834a0c06ee364c13ce8f46aea658ef325c3c8f3800",
       "pythonTarget": "x86_64-apple-darwin",
       "pythonSha256": "65b195c9cedc1fef6767f044f9822069adbd1bd9204d424ece4628776fdc04bb",
       "wheels": [
@@ -78,6 +85,8 @@
     "linux-x64": {
       "nodeArchive": "linux-x64.tar.gz",
       "nodeSha256": "6e1db87ef58b8819e5d5402eff1536491b18edd8eb7bee5ef7897876e88dc5ff",
+      "obscuraArchive": "obscura-x86_64-linux-stealth.tar.gz",
+      "obscuraSha256": "d0238212da6f6951928826c992071d0cf77f6fd6f7061899758799dbbd25c245",
       "pythonTarget": "x86_64-unknown-linux-gnu",
       "pythonSha256": "72748da13197c1fb161e3afeef20a6a385ff24f2165e6e2758e47008e7faba4c",
       "wheels": [
@@ -102,6 +111,8 @@
     "linux-arm64": {
       "nodeArchive": "linux-arm64.tar.gz",
       "nodeSha256": "724282c3b43aec998aa9527380465b45d229e021b58035f5f4f63095eabfe5d5",
+      "obscuraArchive": "obscura-aarch64-linux-stealth.tar.gz",
+      "obscuraSha256": "667d7a11227ab740ade0cc8859cb0005bfd750b0c586212bed3fb9bca7518991",
       "pythonTarget": "aarch64-unknown-linux-gnu",
       "pythonSha256": "577b4bec0793ad1ff0cbff9adbd0df078eddde38a4c41bf5d83ad381a85ee39d",
       "wheels": [

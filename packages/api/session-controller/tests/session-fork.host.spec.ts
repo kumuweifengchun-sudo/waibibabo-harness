@@ -16,6 +16,7 @@ import type { SessionPersistenceRevision, SessionPersistenceSnapshot } from '@de
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
+import type { SessionRequestId } from '../src/types.ts'
 import {
   createSessionTestRemote, installSessionReadTestServices, testSessionPersistence,
 } from './test-remote.ts'
@@ -675,5 +676,110 @@ describe('sessions.fork', () => {
     expect(child.model.current()).toEqual({
       provider: 'inherited-provider', model: 'inherited-model', reasoningEffort: 'high',
     })
+  })
+
+  it('cuts before user messages (Turn 1 fresh session, Turn 2 prefix, mid-turn steering, standalone, and validation)', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    const harness = await mountAgentLoopTestHarness(ctx)
+    ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+    const { session: source } = await harness.create(sid('session-edit-cuts'))
+    const t1Start = source.append('turn/start', { turn: 1 })
+    const m1 = source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'turn 1 prompt' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const t1End = source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    source.append('model/selection', {
+      provider: 'edited-provider', model: 'edited-model', reasoningEffort: brandString<ReasoningEffortId>('medium'),
+    })
+    const t2Start = source.append('turn/start', { turn: 2 })
+    // Retry message before m2 should not count as an earlier human prompt.
+    source.append('user/message', createUserMessage({
+      content: [], source: { kind: 'retry', rpcId: brandString<SessionRequestId>('retry-message') },
+    }), { surfaceOp: 'append' })
+    const m2 = source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'turn 2 prompt' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const mSteer = source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'steering prompt' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    source.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    const standalone = source.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'standalone prompt' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    const proxy = await remote(ctx)
+
+    // Rejects mutually exclusive or invalid boundaries and non-user events.
+    await expect(proxy.fork(request({ sessionId: source.id, atSeq: 0, beforeMessageSeq: m1.seq }))).resolves.toMatchObject({
+      ok: false, error: { code: 'gateway/bad-request' },
+    })
+    await expect(proxy.fork(request({ sessionId: source.id, beforeMessageSeq: -1 }))).resolves.toMatchObject({
+      ok: false, error: { code: 'gateway/bad-request' },
+    })
+    await expect(proxy.fork(request({ sessionId: source.id, beforeMessageSeq: t1Start.seq }))).resolves.toMatchObject({
+      ok: false, error: { code: 'session/fork-unavailable' },
+    })
+    await expect(proxy.fork(request({ sessionId: source.id, beforeMessageSeq: 999 }))).resolves.toMatchObject({
+      ok: false, error: { code: 'session/fork-unavailable' },
+    })
+
+    // Source with no recorded selection yet falls back to defaults; request/header sets lastUsed when pending is null.
+    const { session: unselectedSource } = await harness.create(sid('session-edit-default-model'))
+    unselectedSource.append('turn/start', { turn: 1 })
+    const u1 = unselectedSource.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'first' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    expect((await proxy.fork(request({ sessionId: unselectedSource.id, beforeMessageSeq: u1.seq }))).ok).toBe(true)
+    unselectedSource.append('request/header', {
+      header: { config: { provider: 'header-provider', model: 'header-model' } },
+      reason: 'initial',
+    })
+    const fromHeader = await proxy.fork(request({ sessionId: unselectedSource.id, beforeMessageSeq: u1.seq }))
+    expect(fromHeader.ok).toBe(true)
+    if (fromHeader.ok) {
+      expect(ctx.agents.get(fromHeader.value.sessionId)?.model.current()).toEqual({
+        provider: 'header-provider', model: 'header-model',
+      })
+    }
+    const editTurn1 = await proxy.fork(request({ sessionId: source.id, beforeMessageSeq: m1.seq }))
+    expect(editTurn1.ok).toBe(true)
+    if (editTurn1.ok) {
+      const child1 = ctx.agents.get(editTurn1.value.sessionId)!
+      expect(child1.session.inheritedEventCount).toBe(0)
+      expect(child1.session.header.isSeeded).toBe(false)
+      expect(child1.model.current()).toEqual({
+        provider: 'edited-provider', model: 'edited-model', reasoningEffort: 'medium',
+      })
+    }
+
+    // Turn 2 edit cuts right before Turn 2's turn/start (inheriting Turn 1 + model/selection).
+    const editTurn2 = await proxy.fork(request({ sessionId: source.id, beforeMessageSeq: m2.seq }))
+    expect(editTurn2.ok).toBe(true)
+    if (editTurn2.ok) {
+      const child2 = ctx.agents.get(editTurn2.value.sessionId)!
+      expect(child2.session.inheritedEventCount).toBe(t2Start.seq)
+      expect(child2.session.snapshotEvents()[t1End.seq]?.type).toBe('turn/end')
+    }
+
+    // Mid-turn steering edit cuts at mSteer.seq - 1.
+    const editSteer = await proxy.fork(request({ sessionId: source.id, beforeMessageSeq: mSteer.seq }))
+    expect(editSteer.ok).toBe(true)
+    if (editSteer.ok) {
+      const childSteer = ctx.agents.get(editSteer.value.sessionId)!
+      expect(childSteer.session.inheritedEventCount).toBe(mSteer.seq)
+    }
+
+    // Standalone user message outside an open turn cuts at standalone.seq - 1.
+    // Also check a source without reasoningEffort on its latest model selection.
+    source.append('model/selection', { provider: 'plain-provider', model: 'plain-model' })
+    const editStandalone = await proxy.fork(request({ sessionId: source.id, beforeMessageSeq: standalone.seq }))
+    expect(editStandalone.ok).toBe(true)
+    if (editStandalone.ok) {
+      const childStandalone = ctx.agents.get(editStandalone.value.sessionId)!
+      expect(childStandalone.session.inheritedEventCount).toBe(standalone.seq)
+      expect(childStandalone.model.current()).toEqual({ provider: 'plain-provider', model: 'plain-model' })
+    }
   })
 })

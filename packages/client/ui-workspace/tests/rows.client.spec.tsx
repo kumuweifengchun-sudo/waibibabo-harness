@@ -1573,3 +1573,62 @@ it.each([['未命名', t], ['Untitled', tEn]])('labels unnamed search results as
   fireEvent.click(screen.getByText(label))
   expect(onOpen).toHaveBeenCalledWith(result.id)
 })
+
+describe('collapsed workspace running indicator and session concurrent model badge', () => {
+  it('shows running session counts on collapsed workspaces and inside workspace hover cards', () => {
+    vi.useFakeTimers()
+    try {
+      const collapsedGroup: GroupNode = {
+        key: 'ws', workspaceId: wid('ws'), cwd: '/projects/ws', createdAt: 0, label: 'waibibabo-harness',
+        sessionCount: 5, runningSessionCount: 1, expanded: false, containsCurrent: false, sessions: [],
+      }
+      const view = render(<ProjectRowItem group={collapsedGroup} onToggle={vi.fn()} onCreate={vi.fn()} t={t} />)
+      const row = screen.getByRole('treeitem')
+      expect(row.querySelector('[data-workspace-running="1"]')?.textContent).toContain('1')
+      expect(screen.getByLabelText('1 个会话运行中')).toBeTruthy()
+
+      fireEvent.pointerEnter(row.parentElement as HTMLElement)
+      act(() => { vi.advanceTimersByTime(800) })
+      expect(screen.getByText('1 个会话运行中')).toBeTruthy()
+
+      view.rerender(<ProjectRowItem group={{ ...collapsedGroup, runningSessionCount: 2 }}
+        onToggle={vi.fn()} onCreate={vi.fn()} t={t} />)
+      expect(screen.getByLabelText('2 个会话运行中')).toBeTruthy()
+      expect(screen.getByText('2 个会话运行中')).toBeTruthy()
+
+      view.rerender(<ProjectRowItem group={{ ...collapsedGroup, expanded: true, runningSessionCount: 2 }}
+        onToggle={vi.fn()} onCreate={vi.fn()} t={t} />)
+      expect(screen.getByRole('treeitem').querySelector('[data-workspace-running]')).toBeNull()
+
+      view.unmount()
+      render(<ProjectRowItem
+        group={{
+          key: '', workspaceId: undefined, cwd: undefined, createdAt: undefined, label: '',
+          sessionCount: 2, runningSessionCount: 2, expanded: false, containsCurrent: false, sessions: [],
+        }}
+        onToggle={vi.fn()} onCreate={vi.fn()} t={t}
+      />)
+      expect(screen.getByLabelText('2 个会话运行中')).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('displays single and concurrent running model counts on active session rows', () => {
+    const single: SessionNode = {
+      id: sid('single'), title: 'Single Run', blank: false, running: true,
+      runningSubagentCount: 0, runningModelCount: 1, completed: false, failed: false,
+      updatedAt: 0, pinned: false, archived: false,
+    }
+    const view = render(<SessionNodeItem node={single} currentId={undefined} now={0} onOpen={vi.fn()} t={t} />)
+    const badge1 = screen.getByRole('treeitem').querySelector('[data-running-models="1"]')
+    expect(badge1?.textContent).toBe('1 模型')
+    expect(badge1?.getAttribute('title')).toBe('1 个模型运行中')
+
+    view.rerender(<SessionNodeItem node={{ ...single, runningSubagentCount: 3, runningModelCount: 4 }}
+      currentId={undefined} now={0} onOpen={vi.fn()} t={t} />)
+    const badge4 = screen.getByRole('treeitem').querySelector('[data-running-models="4"]')
+    expect(badge4?.textContent).toBe('4 模型')
+    expect(badge4?.getAttribute('title')).toBe('4 个模型并发运行中')
+  })
+})

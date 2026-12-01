@@ -32,7 +32,39 @@ interface Connection {
 }
 
 class HandshakeFailure extends Error {
-  constructor(readonly status?: number) { super('Responses WebSocket handshake failed') }
+  constructor(readonly status?: number, readonly body?: string, readonly retryAfter?: string) {
+    super('Responses WebSocket handshake failed')
+  }
+}
+
+const handshakeErrorBody = z.object({
+  error: z.looseObject({ code: z.string().optional(), type: z.string().optional(), message: z.string().optional() }).optional(),
+})
+
+function isConnectionLimitRejection(status: number | undefined, rawBody: string | undefined): boolean {
+  if (status !== 429 || !rawBody) return false
+  let decoded: unknown
+  try { decoded = JSON.parse(rawBody) } catch (_malformedJson) { return false /* Non-JSON 429 bodies cannot declare a socket-cap code. */ }
+  const parsed = handshakeErrorBody.safeParse(decoded)
+  if (!parsed.success) return false
+  return parsed.data.error?.code === 'websocket_connection_limit_reached'
+    || /too many open websocket connections/iu.test(parsed.data.error?.message ?? '')
+}
+
+function handshakeRejectionResponse(failure: HandshakeFailure): Response {
+  const status = failure.status ?? 400
+  const headers = new Headers({ 'content-type': 'application/json' })
+  if (failure.retryAfter) headers.set('retry-after', failure.retryAfter)
+  if (failure.body) {
+    let parsed: unknown
+    try { parsed = JSON.parse(failure.body) } catch (_nonJsonBody) {
+      /* Plain-text or HTML rejection bodies use the redacted default message. */
+    }
+    if (parsed !== undefined && parsed !== null && typeof parsed === 'object') {
+      return new Response(JSON.stringify(parsed), { status, headers })
+    }
+  }
+  return new Response(JSON.stringify({ error: { message: 'WS 授权或配额检查未通过，请检查平台账号与使用限制' } }), { status, headers })
 }
 
 function canonical(value: unknown): unknown {
@@ -147,8 +179,9 @@ export class ResponsesTransport {
         try { connection = await this.acquire(new URL(url), headers, key, signal, allowReconnect) } catch (error) {
           this.assertActive(signal)
           if (!(error instanceof HandshakeFailure)) throw error
+          if (isConnectionLimitRejection(error.status, error.body)) return fallback()
           if (error.status !== undefined && ![200, 400, 404, 405, 426, 500, 501, 502, 503, 504].includes(error.status)) {
-            return Response.json({ error: { message: 'WS 授权或配额检查未通过，请检查平台账号与使用限制' } }, { status: error.status })
+            return handshakeRejectionResponse(error)
           }
           return fallback()
         }
@@ -220,7 +253,35 @@ export class ResponsesTransport {
         const failed = () => { cleanup(); reject(new HandshakeFailure()) }
         const aborted = () => { cleanup(); reject(new DOMException('Request aborted', 'AbortError')); socket.terminate() }
         const rejected = (_request: ClientRequest, response: IncomingMessage) => {
-          cleanup(); response.resume(); reject(new HandshakeFailure(response.statusCode)); socket.terminate()
+          cleanup()
+          const retryHeader = response.headers['retry-after']
+          const retryAfter = typeof retryHeader === 'string' ? retryHeader : undefined
+          const chunks: Buffer[] = []
+          let bytes = 0
+          let finished = false
+          const settle = () => {
+            if (finished) return
+            finished = true
+            clearTimeout(bodyTimer)
+            const text = bytes > 0 ? Buffer.concat(chunks, bytes).toString('utf8') : undefined
+            reject(new HandshakeFailure(response.statusCode, text, retryAfter))
+            socket.terminate()
+          }
+          const bodyTimer = setTimeout(settle, Math.min(500, this.options.connectionProbeTimeoutMs))
+          bodyTimer.unref()
+          response.on('data', (chunk: Buffer | Uint8Array) => {
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+            const room = 4096 - bytes
+            if (room > 0) {
+              const slice = buffer.length > room ? buffer.subarray(0, room) : buffer
+              chunks.push(slice)
+              bytes += slice.length
+            }
+            if (bytes >= 4096) settle()
+          })
+          response.once('end', settle)
+          response.once('close', settle)
+          response.once('error', settle)
         }
         socket.once('open', opened); socket.once('error', failed); socket.once('close', failed)
         socket.once('unexpected-response', rejected); signal.addEventListener('abort', aborted, { once: true })

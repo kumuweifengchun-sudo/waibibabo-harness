@@ -74,10 +74,10 @@ export async function signMacOSRuntime(
       const path = files[next++]
       if (path === undefined) return
       const identifier = `${appId}.runtime.${createHash('sha256').update(path).digest('hex')}`
-      const isNode = path === 'dependencies/node/bin/node'
-      const needsJit = isNode
+      const usesV8Jit = path === 'dependencies/node/bin/node' || path === 'dependencies/obscura/obscura'
+      const needsJit = usesV8Jit
         || /^node_modules\/@deepseek-ai\/libreoffice-kit-darwin-(?:arm64|x64)\/bin\/[^/]+$/u.test(path)
-      const entitlementsFile = isNode && arch === 'x64'
+      const entitlementsFile = usesV8Jit && arch === 'x64'
         ? 'node-x64-entitlements.plist' : 'jit-entitlements.plist'
       const entitlements = needsJit ? join(import.meta.dirname, entitlementsFile) : undefined
       const file = join(root, path)

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "AI browser",
+    "description": "Enable the built-in lightweight Obscura headless browser so the AI can navigate, interact, extract pages, and take screenshots without Chrome.",
+    "detail": "docs/DETAIL.md"
+  }
+}

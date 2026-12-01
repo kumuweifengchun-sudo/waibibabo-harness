@@ -103,3 +103,18 @@ it.each([500, 503])('reports HTTP %s as a server failure rather than a connectiv
   const client = new PlatformClient(issuer.origin, 1000, new AbortController().signal)
   await expect(client.request('/api/v1/desktop/profile')).rejects.toMatchObject({ code: 'server' })
 })
+
+it.each([
+  [429, { code: 'RATE_LIMITED' }, 'busy'],
+  [429, { reason: 'TOO_MANY_PENDING' }, 'payment-input'],
+  [429, { reason: 'DAILY_LIMIT_EXCEEDED' }, 'payment-limit'],
+  [429, { reason: 'NO_AVAILABLE_INSTANCE' }, 'payment-channel'],
+  [400, { reason: 'TOTP_INVALID_CODE' }, 'two-factor'],
+  [400, { error: 'invalid_client' }, 'authorization'],
+  [409, { reason: 'ALIPAY_LEDGER_AMBIGUOUS' }, 'ledger-unavailable'],
+  [400, { reason: 'EMAIL_BLOCKED' }, 'email-domain'],
+] as const)('maps HTTP %s (%j) to %s instead of network uncertainty', async (status, payload, expected) => {
+  const issuer = await endpoint((_request, response) => { json(response, payload, status) })
+  const client = new PlatformClient(issuer.origin, 1000, new AbortController().signal)
+  await expect(client.request('/api/v1/desktop/profile')).rejects.toMatchObject({ code: expected })
+})

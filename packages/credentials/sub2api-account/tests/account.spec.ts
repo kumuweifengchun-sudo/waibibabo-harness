@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import type { Sub2apiGroupId } from '../src/types.ts'
+import type { GatewayId, Sub2apiGroupId } from '../src/types.ts'
 import { authorizationPage } from '../src/authorization-page.ts'
 import { accountFixture as fixture } from './account-fixture.ts'
 
@@ -115,6 +115,19 @@ describe('Sub2API account through Loader', () => {
     const finished = await f.account.finishTwoFactor('123456')
     expect(finished.status).toBe('signed-in')
     expect(f.requests.find(request => request.path.endsWith('/login/2fa'))?.body).toEqual({ temp_token: 'two-factor-session', totp_code: '123456' })
+  })
+
+  it('ends the sign-in attempt if desktop authorization fails after consuming the two-factor token', async () => {
+    const f = await fixture({ feature: (req, res) => {
+      if (req.url !== '/api/v1/user/desktop/authorize') return false
+      res.writeHead(409, { 'content-type': 'application/json' }).end(JSON.stringify({ reason: 'MCP_GRANT_LIMIT' }))
+      return true
+    } })
+    f.requireTwoFactor()
+    expect((await f.account.signInWithPassword('user@example.com', 'password-not-stored')).status).toBe('two-factor')
+    const failed = await f.account.finishTwoFactor('123456')
+    expect(failed.status).toBe('signed-out')
+    expect(failed.error).toBe('conflict')
   })
 
   it('accepts only the active browser callback and rejects replay after completion', async () => {
@@ -254,5 +267,146 @@ describe('Sub2API account through Loader', () => {
     expect((await legacy.account.signInWithPassword('user@example.com', 'password')).models).toEqual(['relay-model'])
     expect(await legacy.account.getImageModels('3' as Sub2apiGroupId)).toMatchObject({ ok: true, data: ['relay-model'] })
     expect(legacy.requests.filter(request => request.path === '/api/v1/desktop/key')).toHaveLength(1)
+  })
+
+  it('registers all authorized groups, restores locally without network wait, and auto-syncs via ETag', async () => {
+    const groups = [
+      { id: 2, name: 'OpenAI 系列', platform: 'openai' },
+      { id: 15, name: 'Gemini满血分组', platform: 'gemini' },
+      { id: 48, name: 'Video Only', platform: 'minimax', allow_image_generation: true },
+    ]
+    const f = await fixture({
+      productShortName: 'WSS',
+      catalogEndpoint: true,
+      groups,
+      groupModels: { 2: ['gpt-5.1'], 15: ['gemini-4-carbon'], 48: ['MiniMax-H3'] },
+    })
+    await f.account.signInWithPassword('user@example.com', 'password')
+    expect(f.context.llm.listProviders()).toMatchObject([
+      { id: 'sub2api-u7-g2', name: 'WSS · OpenAI 系列' },
+      { id: 'sub2api-u7-g15', name: 'WSS · Gemini满血分组' },
+    ])
+    expect((await f.context.llm.listModels('sub2api-u7-g2')).map(m => m.id)).toEqual(['gpt-5.1'])
+    expect((await f.context.llm.listModels('sub2api-u7-g15')).map(m => m.id)).toEqual(['gemini-4-carbon'])
+    expect(f.requests.filter(request => request.path === '/api/v1/desktop/key')).toHaveLength(0)
+
+    const hidden = await f.account.setGroupVisibility('2' as Sub2apiGroupId, false)
+    expect(hidden.hiddenGroups).toEqual(['2'])
+    expect(f.context.llm.listProviders().map(provider => provider.id)).toEqual(['sub2api-u7-g15'])
+    await f.account.setGroupVisibility('2' as Sub2apiGroupId, true)
+    expect(f.context.llm.listProviders().map(provider => provider.id)).toEqual(['sub2api-u7-g2', 'sub2api-u7-g15'])
+
+    const catalogCallsBeforeReload = f.requests.filter(request => request.path === '/api/v1/desktop/catalog').length
+    const entry = [...f.context.loader.entries()].find(value => value.options.id === 'account')!
+    await entry.update({ disabled: true })
+    await entry.update({ disabled: false })
+
+    // getState resolves immediately from the local catalog cache and performs a 304 conditional check in background.
+    const restored = await f.context.sub2apiAccount.getState()
+    expect(restored.models).toEqual(['gpt-5.1'])
+    expect(f.context.llm.listProviders().map(provider => provider.id)).toEqual(['sub2api-u7-g2', 'sub2api-u7-g15'])
+    await expect.poll(() => f.requests.filter(request => request.path === '/api/v1/desktop/catalog').length)
+      .toBe(catalogCallsBeforeReload + 1)
+
+    // Platform adds a new Claude group; conditional revalidation updates providers automatically.
+    f.setGroups([...groups, { id: 39, name: 'Claude kiro系列', platform: 'anthropic' }])
+    f.setGroupModels({ 2: ['gpt-5.1'], 15: ['gemini-4-carbon'], 39: ['claude-sonnet-4-6'], 48: ['MiniMax-H3'] })
+    await entry.update({ disabled: true })
+    await entry.update({ disabled: false })
+    await f.context.sub2apiAccount.getState()
+    await expect.poll(() => f.context.llm.listProviders().map(provider => provider.id))
+      .toEqual(['sub2api-u7-g2', 'sub2api-u7-g15', 'sub2api-u7-g39'])
+    expect(f.requests.filter(request => request.path === '/api/v1/desktop/key')).toHaveLength(0)
+
+    // Selecting a manual gatewayOrigin still syncs and restores all groups via /api/v1/desktop/catalog!
+    await f.context.sub2apiAccount.setGateway(f.origin as GatewayId, true)
+    await f.context.sub2apiAccount.selectGroup('15' as Sub2apiGroupId)
+    await entry.update({ disabled: true })
+    await entry.update({ disabled: false })
+    await f.context.sub2apiAccount.getState()
+    expect(f.context.llm.listProviders().map(provider => provider.id))
+      .toEqual(['sub2api-u7-g2', 'sub2api-u7-g15', 'sub2api-u7-g39'])
+  })
+
+  it('preserves all enabled groups across restart and refresh on multi-gateway servers without /desktop/catalog', async () => {
+    const groups = [
+      { id: 9, name: 'Grok Heavy系列（满血）', platform: 'grok' },
+      { id: 15, name: 'Gemini满血分组', platform: 'gemini' },
+      { id: 39, name: 'Claude 备用', platform: 'anthropic' },
+    ]
+    const modelsByKey: Record<string, string[]> = {
+      'key-9': ['grok-4.6', 'grok-4.7'],
+      'key-15': ['gemini-3.8-flash', 'gemini-4-carbon'],
+      'key-39': ['claude-sonnet-4-6'],
+    }
+    const f = await fixture({
+      productShortName: 'WSS',
+      legacyModelsOnly: true,
+      groups,
+      feature: (req, res, raw) => {
+        const path = new URL(req.url ?? '/', 'http://localhost').pathname
+        if (path === '/api/v1/desktop/gateways') {
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify({
+            code: 0,
+            data: {
+              api_base_url: `http://${req.headers.host}`,
+              custom_endpoints: [{ name: '备用线路', endpoint: `http://${req.headers.host}`, description: '' }],
+            },
+          }))
+          return true
+        }
+        if (path === '/api/v1/desktop/key') {
+          const parsed = JSON.parse(raw.toString('utf8')) as { group_id: number }
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify({
+            code: 0,
+            data: {
+              id: parsed.group_id,
+              group_id: parsed.group_id,
+              key: `key-${parsed.group_id}`,
+              expires_at: new Date(Date.now() + 600_000).toISOString(),
+            },
+          }))
+          return true
+        }
+        if (path === '/v1/models') {
+          const key = (req.headers.authorization ?? '').replace('Bearer ', '')
+          const ids = modelsByKey[key] ?? []
+          res.setHeader('Content-Type', 'application/json')
+          res.end(JSON.stringify({ data: ids.map(id => ({ id })) }))
+          return true
+        }
+        return false
+      },
+    })
+
+    await f.account.signInWithPassword('user@example.com', 'password')
+    await f.account.setGroupVisibility('39' as Sub2apiGroupId, false)
+    await f.account.selectGroup('15' as Sub2apiGroupId)
+    expect(f.context.llm.listProviders().map(p => p.id)).toEqual(['sub2api-u7-g9', 'sub2api-u7-g15'])
+    expect((await f.context.llm.listModels('sub2api-u7-g9')).map(m => m.id)).toEqual(['grok-4.6', 'grok-4.7'])
+    expect((await f.context.llm.listModels('sub2api-u7-g15')).map(m => m.id)).toEqual(['gemini-3.8-flash', 'gemini-4-carbon'])
+
+    // Simulate quitting WSS and reopening with Gemini selected: Grok MUST remain in the model picker!
+    const keyCallsBeforeRestart = f.requests.filter(request => request.path === '/api/v1/desktop/key').length
+    const entry = [...f.context.loader.entries()].find(value => value.options.id === 'account')!
+    await entry.update({ disabled: true })
+    await entry.update({ disabled: false })
+    const restored = await f.context.sub2apiAccount.getState()
+    expect(restored.selectedGroup).toBe('15')
+    expect(restored.groups.map(g => [g.id, g.modelCount])).toEqual([['9', 2], ['15', 2], ['39', 1]])
+    expect(f.context.llm.listProviders().map(p => p.id)).toEqual(['sub2api-u7-g9', 'sub2api-u7-g15'])
+    expect((await f.context.llm.listModels('sub2api-u7-g9')).map(m => m.id)).toEqual(['grok-4.6', 'grok-4.7'])
+    expect((await f.context.llm.listModels('sub2api-u7-g15')).map(m => m.id)).toEqual(['gemini-3.8-flash', 'gemini-4-carbon'])
+    expect(f.requests.filter(request => request.path === '/api/v1/desktop/key')).toHaveLength(keyCallsBeforeRestart)
+
+    // Manual refresh also preserves both enabled groups (Grok + Gemini) without leasing a new key for hidden group 39.
+    const hiddenGroupKeyCalls = () =>
+      f.requests.filter(request => request.path === '/api/v1/desktop/key' && request.body.group_id === 39).length
+    const hiddenCallsBeforeRefresh = hiddenGroupKeyCalls()
+    await f.context.sub2apiAccount.refresh()
+    expect(f.context.llm.listProviders().map(p => p.id)).toEqual(['sub2api-u7-g9', 'sub2api-u7-g15'])
+    expect(hiddenGroupKeyCalls()).toBe(hiddenCallsBeforeRefresh)
   })
 })

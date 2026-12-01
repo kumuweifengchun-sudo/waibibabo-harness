@@ -72,14 +72,30 @@ export function antigravityBase(previous: string, catalog: PlatformModelCatalog)
   return base !== previous && catalog.some(model => model.id === base) ? base : undefined
 }
 
+function multimodalNativeFamily(id: string): boolean {
+  const name = id.replace(/^.*[/:]/u, '').toLowerCase()
+  if (name.startsWith('claude-')) return !/^claude-(?:2|instant)(?:[-.]|$)/u.test(name)
+  if (name.startsWith('gemini-')) return !/(?:^|-)(?:tts|embedding)(?:-|$)/u.test(name)
+  if (name === 'grok' || name === 'grok-latest' || name === 'composer-2.5' || name.startsWith('grok-')) {
+    if (/(?:^|-)(?:audio|video)(?:-|$)/u.test(name)) return false
+    return name === 'grok' || name === 'grok-latest' || name === 'composer-2.5'
+      || /^grok-(?:[4-9](?:[-.]|$)|build(?:[-.]|$)|composer(?:[-.]|$))/u.test(name)
+      || /(?:^|-)vision(?:-|$)/u.test(name)
+  }
+  return /^minimax-m3(?:[-.]|$)/u.test(name)
+}
+
 function nativeModel(id: string, api: Api): Model<Api> | undefined {
   const name = (id.split(/[/:]/u).at(-1) ?? id).toLowerCase().replace(/^(claude-.*)\[1m\]$/u, '$1')
   let provider: BuiltinProvider
   if (/^(gpt|chatgpt|codex|o[1-9])(?:[-_.]|$)/u.test(name)) provider = 'openai'
   else if (name.startsWith('claude-')) provider = 'anthropic'
   else if (name.startsWith('gemini-')) provider = 'google'
+  else if (name === 'grok' || name.startsWith('grok-')) provider = 'xai'
   else if (name.startsWith('deepseek-')) provider = 'deepseek'
   else if (name.startsWith('minimax-')) provider = 'minimax'
+  else if (name.startsWith('kimi-')) provider = 'moonshotai'
+  else if (name.startsWith('glm-')) provider = 'zai'
   else if (api === 'anthropic-messages') provider = 'anthropic'
   else if (api === 'google-generative-ai') provider = 'google'
   else provider = 'openai'
@@ -125,19 +141,30 @@ export function withModelCapabilities(profile: ResolvedPiAiProviderProfile, cata
     const native = nativeModel(model.id, model.api)
     const entry = entries.get(model.id)
     const kimi = /^k3\.1-pro(?:-highspeed)?$/iu.test(model.id.split(/[/:]/u).at(-1) ?? '')
-    const gemini = ['antigravity', 'gemini', 'composite'].includes(platform ?? '') && /^gemini-4-(?:argon|carbon|hydrogen)$/u.test(model.id)
+    const gemini = ['antigravity', 'gemini', 'composite'].includes(platform ?? '')
+      && /^gemini-4-(?:argon|carbon|hydrogen|neon)$/u.test(model.id)
     const fallback = kimi ? ['low', 'high', 'max'] : gemini ? ['low', 'medium', 'high', 'xhigh'] : undefined
-    const advertised = entry?.reasoningEfforts ?? fallback?.map(value => ({ value }))
+    // Codex manifests emit a "none" placeholder for non-OpenAI models whose accounts have no synced capability snapshot.
+    const ignorePlaceholder = entry?.supportsReasoningEffort !== false
+      && (fallback !== undefined || (native?.reasoning === true && native.provider === 'google'))
+      && entry?.reasoningEfforts !== undefined
+      && platformEfforts(entry.reasoningEfforts, model.api) === undefined
+    const listedEfforts = ignorePlaceholder ? undefined : entry?.reasoningEfforts
+    const advertised = listedEfforts ?? fallback?.map(value => ({ value }))
     const efforts = advertised && platformEfforts(advertised, model.api)
     const reasoning = entry?.supportsReasoningEffort === false ? false
       : advertised !== undefined ? efforts !== undefined : native?.reasoning ?? false
     const compat = native === undefined ? undefined : reasoningCompat(native, model)
-    const defaultEffort = entry?.reasoningEfforts?.find(option => option.default)?.value ?? entry?.reasoningEffort ?? (fallback && 'high')
+    const defaultEffort = listedEfforts?.find(option => option.default)?.value
+      ?? (ignorePlaceholder ? undefined : entry?.reasoningEffort) ?? (fallback && 'high')
     const level = defaultEffort === 'none' ? 'off' : defaultEffort
     const matched = efforts && (Object.keys(efforts) as ModelThinkingLevel[]).find(key => key === level && efforts[key] != null)
     if (reasoning && matched) reasoningDefaults.set(model.id, matched)
     const inputs = entry?.input_modalities?.length ? entry.input_modalities : native?.input
-    const input: Model<Api>['input'] = inputs?.includes('image') ? ['text', 'image'] : ['text']
+    // Codex manifests default non-OpenAI/Grok/DeepSeek platforms to ["text"] without full upstream snapshots,
+    // and newer/tiered Gemini and Claude ids may be absent from the bundled catalog; native multimodal families still accept images.
+    const input: Model<Api>['input'] = inputs?.includes('image') || multimodalNativeFamily(model.id)
+      ? ['text', 'image'] : ['text']
     return { ...model, reasoning,
       input,
       ...native?.thinkingLevelMap === undefined ? {} : { thinkingLevelMap: native.thinkingLevelMap },

@@ -53,6 +53,8 @@ export interface SessionNode {
   running: boolean
   /** Running direct children in the loaded subagent catalog. */
   runningSubagentCount: number
+  /** Total concurrently running models across this session and its entire subagent tree. */
+  runningModelCount?: number
   /** Host-confirmed unread completion or explicit unread mark. */
   completed: boolean
   /** Latest unread completion ended with an execution error. */
@@ -81,6 +83,8 @@ export interface GroupNode {
   label: string
   /** Total visible sessions in the group. */
   sessionCount: number
+  /** Non-archived sessions in this group with at least one running model (own or subagent descendant). */
+  runningSessionCount?: number
   expanded: boolean
   /** The group contains the selected session (active folder tint; supplied here so the renderer never scans). */
   containsCurrent: boolean
@@ -98,6 +102,8 @@ export interface SearchResultNode {
   running: boolean
   /** Running direct children in the loaded subagent catalog. */
   runningSubagentCount: number
+  /** Total concurrently running models across this session and its entire subagent tree. */
+  runningModelCount?: number
   /** Host-confirmed unread completion or explicit unread mark. */
   completed: boolean
   /** Latest unread completion ended with an execution error. */
@@ -390,6 +396,23 @@ function runningChildCount(list: SessionListState, parentId: SessionId, statuses
   ) ?? 0
 }
 
+function runningModelCountOf(
+  list: SessionListState,
+  sessionId: SessionId,
+  ownRunning: boolean,
+  statuses: SessionStatuses,
+  visited: Set<SessionId> = new Set(),
+): number {
+  if (visited.has(sessionId)) return 0
+  visited.add(sessionId)
+  let total = ownRunning ? 1 : 0
+  for (const child of list.projectionsBySession[sessionId]?.values.subagentCatalog ?? []) {
+    const childRunning = (statuses.get(child.id)?.running ?? list.byId[child.id]?.running) === true
+    total += runningModelCountOf(list, child.id, childRunning, statuses, visited)
+  }
+  return total
+}
+
 function sessionNode(
   s: SessionSummary,
   list: SessionListState,
@@ -399,12 +422,15 @@ function sessionNode(
 ): SessionNode {
   const status = statuses.get(s.id)
   const pendingInteraction = visiblePendingKind(status?.pendingInteraction?.kind)
+  const running = status?.running ?? s.running
+  const runningModels = runningModelCountOf(list, s.id, running, statuses)
   return {
     id: s.id,
     title: sessionTitle(s),
     blank: s.blank,
-    running: status?.running ?? s.running,
+    running,
     runningSubagentCount: runningChildCount(list, s.id, statuses),
+    ...(runningModels > 0 ? { runningModelCount: runningModels } : {}),
     completed: status?.completionUnread === true,
     failed: status?.completionFailed === true,
     pinned: !archived.has(s.id) && pinned.has(s.id),
@@ -448,6 +474,12 @@ export function deriveGroups(
   const groups: GroupNode[] = []
   for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, view.ungroupedOrder)) {
     const expanded = expandedGroups.has(g.key)
+    let runningSessions = 0
+    for (const member of g.sessions) {
+      if (member.blank || archived.has(member.id)) continue
+      const ownRunning = statuses.get(member.id)?.running ?? member.running
+      if (runningModelCountOf(list, member.id, ownRunning, statuses) > 0) runningSessions++
+    }
     groups.push({
       key: g.key,
       workspaceId: g.workspaceId,
@@ -455,6 +487,7 @@ export function deriveGroups(
       createdAt: g.createdAt,
       label: g.label,
       sessionCount: g.sessions.length,
+      ...(runningSessions > 0 ? { runningSessionCount: runningSessions } : {}),
       expanded,
       containsCurrent: g.key === currentGroup,
       sessions: expanded
@@ -620,12 +653,15 @@ export function deriveSearchResults(
       const match = contentBySession.get(summary.id)
       const status = statuses.get(summary.id)
       const pendingInteraction = visiblePendingKind(status?.pendingInteraction?.kind)
+      const running = status?.running ?? summary.running
+      const runningModels = runningModelCountOf(list, summary.id, running, statuses)
       return {
         id: summary.id,
         title: sessionTitle(summary),
         workspace: labelOf(summary),
-        running: status?.running ?? summary.running,
+        running,
         runningSubagentCount: runningChildCount(list, summary.id, statuses),
+        ...(runningModels > 0 ? { runningModelCount: runningModels } : {}),
         ...(pendingInteraction === undefined
           ? {}
           : { pendingInteraction }),

@@ -69,8 +69,11 @@ export class Sub2apiMedia extends TypertRemoteService {
       if (this.submitting.has(flight)) throw new AccountError('busy')
       this.submitting.add(flight)
       try {
+        const uploadLimits = group.platform === 'grok'
+          ? { ...this.access.uploadLimits, maxCount: Math.min(this.access.uploadLimits.maxCount, 5) }
+          : this.access.uploadLimits
         const request = input.kind === 'video' ? { path: '/v2/video_generation', body: videoRequest(input.input) }
-          : imageRequest(input.input, this.access.uploadLimits)
+          : imageRequest(input.input, uploadLimits)
         const { client, token } = await this.access.gateway(groupId, owner)
         const raw = await client.request(input.kind === 'image' ? request.path + '/async' : request.path,
           { token, body: request.body, timeoutMs: this.access.timeoutMs })

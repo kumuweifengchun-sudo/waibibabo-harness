@@ -464,6 +464,17 @@ function SessionTree({
     return children
   }, [groups, parents])
   const rootGroups = childrenByParent.get(undefined) ?? []
+  const subtreeRunningByGroup = useMemo(() => {
+    const counts = new Map<string, number>()
+    const sum = (group: GroupNode): number => {
+      let total = group.runningSessionCount ?? 0
+      for (const child of childrenByParent.get(group.key) ?? []) total += sum(child)
+      counts.set(group.key, total)
+      return total
+    }
+    for (const root of rootGroups) sum(root)
+    return counts
+  }, [childrenByParent, rootGroups])
   const workspaceDropAtListStart = rootGroups[0]?.workspaceId !== undefined
     && workspaceDrag?.over?.id === rootGroups[0].workspaceId
     && workspaceDrag.over.half === 'before'
@@ -553,7 +564,12 @@ function SessionTree({
       >
         <ProjectRowItem
           newShortcut={shortcuts.find(row => row.id === 'session.new')}
-          group={group}
+          group={(() => {
+            const subtreeRunning = subtreeRunningByGroup.get(group.key) ?? 0
+            return subtreeRunning !== (group.runningSessionCount ?? 0)
+              ? { ...group, runningSessionCount: subtreeRunning }
+              : group
+          })()}
           renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget}
           useWorkspaceAccess={useWorkspaceAccess}
           containsCurrentDescendant={currentAncestors.has(group.key)}

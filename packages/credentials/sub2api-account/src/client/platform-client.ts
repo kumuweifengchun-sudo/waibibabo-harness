@@ -146,8 +146,10 @@ export function createPlatformClient(remote: PlatformRemote, account: AccountInj
     hooks: { account: account.hooks.account, platform: { getSnapshot: () => state, subscribe: (listener) => {
       listeners.add(listener); return () => { listeners.delete(listener) }
     } } },
-    selectGroup: account.selectGroup, setProtocol: account.setProtocol, setTransport: account.setTransport,
+    selectGroup: account.selectGroup, setGroupVisibility: account.setGroupVisibility,
+    setProtocol: account.setProtocol, setTransport: account.setTransport,
     setModelLimits: account.setModelLimits,
+    setGroupLimitOverride: account.setGroupLimitOverride,
     setModelLimitOverride: account.setModelLimitOverride,
     showLogin: account.showLogin, refresh: account.refresh,
     loadGateways: async () => { await run('gateways', signal => remote.getGateways(signal), (gateways) => { publish({ gateways }) }) },
@@ -165,13 +167,17 @@ export function createPlatformClient(remote: PlatformRemote, account: AccountInj
       publish({ imageDraft: { ...state.imageDraft, ...patch } })
     },
     addImageReferences: async (selected) => {
-      const limits = account.hooks.account.getSnapshot().view?.imageUploadLimits
+      const view = account.hooks.account.getSnapshot().view
+      const limits = view?.imageUploadLimits
       if (state.loading.images || selected.length === 0 || limits === undefined) return
+      const groups = view?.groups.filter(item => item.imageGeneration) ?? []
+      const group = groups.find(item => item.id === state.imageDraft.groupId) ?? groups[0]
+      const maxCount = group?.platform === 'grok' ? Math.min(limits.maxCount, 5) : limits.maxCount
       await run('imageUploads', async (signal) => {
         const previous = state.imageDraft.references ?? []
         const previousBytes = previous.reduce((total, image) => total + image.base64.length / 4 * 3
           - (image.base64.endsWith('==') ? 2 : image.base64.endsWith('=') ? 1 : 0), 0)
-        if (previous.length + selected.length > limits.maxCount
+        if (previous.length + selected.length > maxCount
           || previousBytes + selected.reduce((total, file) => total + file.size, 0) > limits.maxBytes
           || selected.some(file => file.size === 0 || file.name.length === 0 || file.name.length > 255)) {
           return { ok: true, value: { ok: false, error: 'validation' } }
@@ -295,7 +301,24 @@ export function createPlatformClient(remote: PlatformRemote, account: AccountInj
         errors: { ...state.errors, billing: null } })
     },
     loadInvoices: async (query = state.invoiceQuery) => {
-      await run('invoices', signal => remote.getInvoices(query, signal), (invoices) => { publish({ invoices, invoiceQuery: query }) })
+      await run('invoices', signal => remote.getInvoices(query, signal), (invoices) => {
+        const draftId = state.invoiceDraft.id
+        const committed = state.invoiceUncertain && draftId !== null
+          ? invoices.items.find(item => item.id === draftId && item.version > state.invoiceDraft.version)
+          : undefined
+        publish({
+          invoices,
+          invoiceQuery: query,
+          ...(committed && {
+            invoice: committed,
+            invoiceOpen: false,
+            invoiceDraft: newInvoiceDraft(),
+            quote: null,
+            invoiceSaved: true,
+            invoiceUncertain: false,
+          }),
+        })
+      })
     },
     openInvoice: async (id) => {
       if (state.loading.invoices) return
@@ -326,6 +349,7 @@ export function createPlatformClient(remote: PlatformRemote, account: AccountInj
       }, true)
       if (succeeded) await injected.loadInvoices()
       else if (state.errors.invoices === 'uncertain') publish({ invoiceUncertain: true })
+      else if (state.errors.invoices === 'conflict') publish({ invoiceUncertain: false })
     },
     downloadInvoice: async (id, file) => {
       await run('invoices', () => remote.getInvoiceFile(id, file), async (value) => {

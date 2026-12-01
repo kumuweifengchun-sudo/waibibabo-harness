@@ -48,6 +48,7 @@ it.each(['antigravity', 'gemini', 'composite'])('offers sendable Gemini levels a
   await f.account.setModelLimitOverride(group, model, { contextWindow: 1024, maxInputTokens: 900, maxOutputTokens: 124 })
   const info = await f.context.llm.resolveModelInfo(provider, model)
   expect(info.reasoning?.efforts.map(item => item.id)).toEqual(['low', 'medium', 'high'])
+  expect(info.inputModalities).toEqual(['text', 'image'])
   const run = async (text: string) => {
     const prepared = await f.context.llm.prepareCall({ provider, model, reasoningEffort: ReasoningEffortId('low') })
     for await (const chunk of prepared.stream({ ...prepared.config, messages: [message(text)] })) {
@@ -91,4 +92,60 @@ it('reports a truncated Chat-to-Responses stream as an output limit', async () =
   const chunks = []
   for await (const chunk of prepared.stream({ ...prepared.config, messages: [message('hi')] })) chunks.push(chunk)
   expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'max-tokens' } })
+})
+
+it('preserves image input for Gemini, Claude, Grok, and MiniMax-M3 chat models despite Codex text-only placeholders', async () => {
+  const models = [
+    'gemini-4-carbon', 'google/gemini-3.1-pro-high', 'claude-sonnet-4-6', 'gemini-2.5-pro-preview-tts',
+    'grok-4.6', 'grok-4.7-fast', 'grok-composer-2.5-fast', 'grok-2-vision-1212', 'grok-3-mini', 'grok-5-video',
+    'MiniMax-M3', 'MiniMax-M2.7',
+  ]
+  const f = await accountFixture({ protocol: 'auto', platform: 'composite', models, feature: (req, res) => {
+    if (!req.url?.includes('/models?client_version=')) return false
+    res.end(JSON.stringify({ models: models.map(slug => ({ slug, input_modalities: ['text'] })) }))
+    return true
+  } })
+  await f.account.signInWithPassword('user@example.com', 'password')
+  for (const vision of [
+    'gemini-4-carbon', 'google/gemini-3.1-pro-high', 'claude-sonnet-4-6',
+    'grok-4.6', 'grok-4.7-fast', 'grok-composer-2.5-fast', 'grok-2-vision-1212', 'MiniMax-M3',
+  ]) {
+    expect((await f.context.llm.resolveModelInfo(provider, vision)).inputModalities, vision).toEqual(['text', 'image'])
+  }
+  for (const textOnly of ['gemini-2.5-pro-preview-tts', 'grok-3-mini', 'grok-5-video', 'MiniMax-M2.7']) {
+    expect((await f.context.llm.resolveModelInfo(provider, textOnly)).inputModalities, textOnly).toEqual(['text'])
+  }
+})
+
+it('resolves bundled xAI, Moonshot, and Z.AI metadata when gateway manifests omit capabilities', async () => {
+  const f = await accountFixture({ protocol: 'auto', platform: 'composite', models: ['grok-4.6', 'kimi-k3', 'glm-5.3-flash', 'glm-5.3'] })
+  await f.account.signInWithPassword('user@example.com', 'password')
+  expect((await f.context.llm.resolveModelInfo(provider, 'grok-4.6')).inputModalities).toEqual(['text', 'image'])
+  expect((await f.context.llm.resolveModelInfo(provider, 'kimi-k3')).inputModalities).toEqual(['text', 'image'])
+  expect((await f.context.llm.resolveModelInfo(provider, 'glm-5.3-flash')).inputModalities).toEqual(['text', 'image'])
+  expect((await f.context.llm.resolveModelInfo(provider, 'glm-5.3')).inputModalities).toEqual(['text'])
+})
+
+it('retains Gemini 4 Neon and bundled Google reasoning levels when Codex manifests emit none placeholders', async () => {
+  const models = ['gemini-4-neon', 'gemini-3.8-flash', 'gpt-5.1', 'gpt-4o', 'unknown-model']
+  const f = await accountFixture({ protocol: 'auto', platform: 'antigravity', models, feature: (req, res) => {
+    if (!req.url?.includes('/models?client_version=')) return false
+    res.end(JSON.stringify({ models: models.map(slug => ({
+      slug, input_modalities: ['text'], default_reasoning_level: 'none', supported_reasoning_levels: [{ effort: 'none' }],
+    })) }))
+    return true
+  } })
+  await f.account.signInWithPassword('user@example.com', 'password')
+  const neon = await f.context.llm.resolveModelInfo(provider, 'gemini-4-neon')
+  expect(neon.reasoning).toMatchObject({ defaultEffort: 'high', efforts: [
+    { id: 'low' }, { id: 'medium' }, { id: 'high' },
+  ] })
+  await f.account.setModelProtocol(group, 'gemini-4-neon', 'openai-responses')
+  expect((await f.context.llm.resolveModelInfo(provider, 'gemini-4-neon')).reasoning?.efforts.map(item => item.id))
+    .toEqual(['low', 'medium', 'high', 'xhigh'])
+  expect((await f.context.llm.resolveModelInfo(provider, 'gemini-3.8-flash')).reasoning?.efforts.map(item => item.id))
+    .toContain('high')
+  for (const nonReasoning of ['gpt-5.1', 'gpt-4o', 'unknown-model']) {
+    expect((await f.context.llm.resolveModelInfo(provider, nonReasoning)).reasoning, nonReasoning).toBeUndefined()
+  }
 })

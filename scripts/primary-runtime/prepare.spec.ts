@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { downloadPrimaryRuntimeAsset, primaryRuntimePayloadDigest, prunePnpmForeignNativePackages, smokePrimaryRuntime, unpackPrimaryRuntimeWheel } from './prepare.ts'
+import { downloadObscuraRuntime, downloadPrimaryRuntimeAsset, primaryRuntimePayloadDigest, prunePnpmForeignNativePackages, smokePrimaryRuntime, unpackPrimaryRuntimeWheel } from './prepare.ts'
 import lock from './lock.json' with { type: 'json' }
 
 it('covers every SDK wheel target with the shared interpreter lock', () => {
@@ -184,4 +184,38 @@ it('names the bundled manifest whose platform field is invalid', async () => {
     await writeFile(join(root, 'dist', 'node_modules', 'invalid', 'package.json'), JSON.stringify({ os: 'darwin' }))
     expect(() => { prunePnpmForeignNativePackages(root, 'darwin', 'arm64') }).toThrow(/invalid.package\.json: npm platform constraints must be arrays of strings/u)
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('locks Obscura archives for every desktop target and omits obscura-worker on extraction', async () => {
+  for (const target of ['win-x64', 'mac-arm64', 'mac-x64'] as const) {
+    expect(lock.targets[target].obscuraArchive).toMatch(/^obscura-/u)
+    expect(lock.targets[target].obscuraSha256).toMatch(/^[a-f0-9]{64}$/u)
+  }
+  const changed = structuredClone(lock)
+  changed.obscuraVersion = '0.2.9'
+  expect(primaryRuntimePayloadDigest('win-x64', changed, '11.28.5')).not.toBe(primaryRuntimePayloadDigest('win-x64', lock, '11.28.5'))
+
+  const root = await mkdtemp(join(tmpdir(), 'primary-obscura-'))
+  try {
+    const zip = Buffer.from(zipSync({
+      'obscura.exe': Buffer.from('obscura-binary'),
+      'obscura-worker.exe': Buffer.from('unused-worker'),
+      'vcruntime140.dll': Buffer.from('crt-dll'),
+    }))
+    const hash = createHash('sha256').update(zip).digest('hex')
+    const cache = join(root, 'cache')
+    const dest = join(root, 'obscura')
+    await mkdir(cache, { recursive: true })
+    const originalSha = lock.targets['win-x64'].obscuraSha256
+    lock.targets['win-x64'].obscuraSha256 = hash
+    try {
+      await writeFile(join(cache, hash), zip)
+      await downloadObscuraRuntime('win-x64', dest, cache)
+      expect((await readdir(dest)).sort()).toEqual(['obscura.exe', 'vcruntime140.dll'])
+    } finally {
+      lock.targets['win-x64'].obscuraSha256 = originalSha
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

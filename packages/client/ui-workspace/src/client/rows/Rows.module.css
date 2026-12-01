@@ -277,15 +277,59 @@
   gap: 13px;
 }
 
+.projectResting {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+
+.runningCountBadge {
+  min-width: 8px;
+  text-align: right;
+}
+
 @media (hover: hover) {
   .projectRow:hover .rowActions,
   .searchResultRow:hover .rowActions {
     display: inline-flex;
   }
+
+  .projectRow.hasActions:hover .projectResting {
+    display: none;
+  }
 }
 
 .projectRow.menuOpen .rowActions {
   display: inline-flex;
+}
+
+.projectRow.hasActions.menuOpen .projectResting {
+  display: none;
+}
+
+.modelCountBadge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.modelCountConcurrent {
+  color: var(--dsw-alias-state-business-primary);
+  font-weight: 500;
 }
 
 .rowQuickActions {

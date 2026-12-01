@@ -45,6 +45,8 @@ export interface PrimaryRuntimeManifest {
   readonly node?: string
   /** Bundled pnpm version; requires a bundled Node.js executable. */
   readonly pnpm?: string
+  /** Absent when the payload ships no Obscura headless browser. */
+  readonly obscura?: string
   /** All recorded Python distribution versions; empty for legacy files without a distribution map. */
   readonly pythonPackages: Readonly<Record<string, string>>
 }
@@ -91,11 +93,11 @@ export function parsePrimaryRuntime(value: unknown): PrimaryRuntimeManifest {
   if (!isRecord(value)) throw invalidPayload('primary runtime: invalid metadata')
   const legacy = value.components !== undefined
   const versions = legacy ? value.components : value
-  if (!isRecord(versions) || (legacy && ['python', 'node', 'pnpm'].some(key => value[key] !== undefined))) {
+  if (!isRecord(versions) || (legacy && ['python', 'node', 'pnpm', 'obscura'].some(key => value[key] !== undefined))) {
     throw invalidPayload('primary runtime: invalid metadata')
   }
   const { desktopVersion, platform, arch, payloadDigest } = value
-  const { python, node, pnpm } = versions
+  const { python, node, pnpm, obscura } = versions
   const pythonPackages = value.pythonPackages === undefined && legacy ? {} : value.pythonPackages
   if (typeof desktopVersion !== 'string' || desktopVersion.length === 0
     || typeof platform !== 'string' || !PLATFORMS.includes(platform)
@@ -103,6 +105,7 @@ export function parsePrimaryRuntime(value: unknown): PrimaryRuntimeManifest {
     || !isVersion(python)
     || (node !== undefined && !isVersion(node))
     || (pnpm !== undefined && (!isVersion(pnpm) || node === undefined))
+    || (obscura !== undefined && !isVersion(obscura))
     || (payloadDigest !== undefined && (typeof payloadDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(payloadDigest)))
     || !isDistributionMap(pythonPackages)) {
     throw invalidPayload('primary runtime: invalid metadata')
@@ -126,6 +129,7 @@ export function parsePrimaryRuntime(value: unknown): PrimaryRuntimeManifest {
     python,
     ...(node === undefined ? {} : { node }),
     ...(pnpm === undefined ? {} : { pnpm }),
+    ...(obscura === undefined ? {} : { obscura }),
     pythonPackages,
   }
 }
@@ -221,9 +225,20 @@ export function workspaceDependencyPaths(root: string, manifest: PrimaryRuntimeM
   }
 }
 
-async function validatePayloadEntries(paths: WorkspaceDependencies): Promise<void> {
+/**
+ * Resolve the bundled Obscura headless browser executable path when the payload ships one.
+ * @param root - Absolute payload or installation directory.
+ * @param manifest - Validated runtime metadata.
+ * @returns Absolute path to `obscura` / `obscura.exe`, or undefined when absent from the manifest.
+ */
+export function primaryRuntimeObscuraPath(root: string, manifest: PrimaryRuntimeManifest): string | undefined {
+  if (manifest.obscura === undefined) return undefined
+  return join(root, 'dependencies', 'obscura', manifest.platform === 'win32' ? 'obscura.exe' : 'obscura')
+}
+
+async function validatePayloadEntries(paths: WorkspaceDependencies, obscura?: string): Promise<void> {
   for (const [path, kind] of [
-    [paths.python, 'file'], [paths.node, 'file'], [paths.pnpm, 'file'],
+    [paths.python, 'file'], [paths.node, 'file'], [paths.pnpm, 'file'], [obscura, 'file'],
     [paths.pythonPackages, 'directory'], [paths.nodePackages, 'directory'],
   ] as const) {
     if (path === undefined) continue
@@ -263,7 +278,7 @@ export async function resolvePrimaryRuntime(source: string): Promise<WorkspaceDe
   const manifest = await compatibleManifest(source)
   await primaryRuntimePythonAliases(source, manifest)
   const paths = workspaceDependencyPaths(source, manifest)
-  await validatePayloadEntries(paths)
+  await validatePayloadEntries(paths, primaryRuntimeObscuraPath(source, manifest))
   return paths
 }
 
@@ -283,14 +298,14 @@ export async function installPrimaryRuntime(source: string, root: string): Promi
   if (await exists(join(root, 'runtime.json')) && JSON.stringify(await readPrimaryRuntime(root)) === JSON.stringify(manifest)) {
     await primaryRuntimePythonAliases(root, manifest)
     const paths = workspaceDependencyPaths(root, manifest)
-    await validatePayloadEntries(paths)
+    await validatePayloadEntries(paths, primaryRuntimeObscuraPath(root, manifest))
     return paths
   }
   const staging = await mkdtemp(join(dirname(root), '.primary-runtime-'))
   try {
     await copyPrimaryRuntime(source, staging, manifest)
     const paths = workspaceDependencyPaths(staging, manifest)
-    await validatePayloadEntries(paths)
+    await validatePayloadEntries(paths, primaryRuntimeObscuraPath(staging, manifest))
     await rm(previous, { recursive: true, force: true })
     const replacing = await exists(root)
     if (replacing) await rename(root, previous)

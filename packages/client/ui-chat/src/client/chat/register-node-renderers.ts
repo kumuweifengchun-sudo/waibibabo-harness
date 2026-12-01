@@ -1,4 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type { PromptContentPart } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { PerformanceUsageMode } from '../../chat-settings.ts'
 import type { ChatPresentationPolicy } from '../presentation-policy.ts'
@@ -8,8 +10,15 @@ import { sessionFilePath } from '../file-path.ts'
 import { CommandNodeView, ManualCompactionNodeView } from './CommandNodeView.tsx'
 import {
   CompactionNodeView, ContextMessageNodeView, InheritedHistoryNodeView, RetryNodeView, TurnErrorNodeView,
-  TurnMaxTokensNodeView, UnknownNodeView, UserMessageNodeView,
+  TurnMaxTokensNodeView, UnknownNodeView, UserMessageNodeView, type UserMessageNodeInjected,
 } from './MessageItem.tsx'
+
+declare module '@deepseek-ai/dsh-api-session-controller/client' {
+  interface SessionReferenceSourceMap {
+    /** Temporary retention while submitting an edited prompt into a forked Session. */
+    chatEdit: unknown
+  }
+}
 import { DefaultReasoningBody, ReasoningContent } from './ReasoningContent.tsx'
 import { SystemPromptNodeView } from './SystemPromptRow.tsx'
 import { TurnProcessNodeView } from './TurnProcessNodeView.tsx'
@@ -41,6 +50,30 @@ export function registerChatNodeRenderers(
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node', key: 'user', locale: NS,
     children: { 'conversation.chat.user.before': { kind: 'chain', scope: 'session' } },
+    inject: (sessionId): UserMessageNodeInjected => ({
+      editMessage: async (seq, input) => {
+        try {
+          const childId = await ctx.sessions.fork({ sessionId, beforeMessageSeq: seq })
+          const content: PromptContentPart[] = [
+            ...input.retainedAttachmentIds.map(attachmentId => ({
+              type: 'retained' as const, sourceSessionId: sessionId, messageSeq: seq, attachmentId,
+            })),
+            ...(input.text.trim() === '' ? [] : [{ type: 'text' as const, text: input.text }]),
+          ]
+          const result = await ctx.sessions.using(childId, { source: 'chatEdit' }, reference =>
+            reference.binding.session.prompt(content, 'queue'))
+          if (!result.ok) {
+            void ctx.uiWorkspace.archiveSession(childId).catch(() => {})
+            return result.error.message
+          }
+          ctx.uiWorkspace.openSession(childId)
+          void ctx.uiWorkspace.archiveSession(sessionId).catch(() => {})
+          return null
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error)
+        }
+      },
+    }),
   }, UserMessageNodeView))
   // Steering rows share the renderer without owning the message-source seat.
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({

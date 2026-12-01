@@ -172,11 +172,12 @@ function createdLabel(createdAt: number, t: RowTranslate): string {
   return t('hover.created', { time: `${date} ${pad2(d.getHours())}:${pad2(d.getMinutes())}` })
 }
 
-/** Hover-card body: workspace title, display directory path, absolute creation time. */
-function WorkspaceHoverContent({ label, cwd, createdAt, t }: {
+/** Hover-card body: workspace title, display directory path, absolute creation time, and active session count. */
+function WorkspaceHoverContent({ label, cwd, createdAt, runningCount, t }: {
   label: string
   cwd: string | undefined
   createdAt: number
+  runningCount: number
   t: RowTranslate
 }) {
   return (
@@ -184,6 +185,12 @@ function WorkspaceHoverContent({ label, cwd, createdAt, t }: {
       <div className={css.hoverTitle}>{label}</div>
       <div className={css.hoverPath}>{cwd}</div>
       <div className={css.hoverTime}>{createdLabel(createdAt, t)}</div>
+      {runningCount > 0 && (
+        <div className={css.hoverStatus}>
+          <StateDot state="ongoing" />
+          <span>{t(runningCount === 1 ? 'status.workspaceRunning.one' : 'status.workspaceRunning.other', { n: runningCount })}</span>
+        </div>
+      )}
     </div>
   )
 }
@@ -292,9 +299,14 @@ function ProjectRow({
   const dragPreview = useRowDragPreview(css.dragPreview as string, DRAG_PREVIEW_PROPERTIES)
   const workspaceMenuTarget = row.workspaceId !== undefined && row.cwd !== undefined
     ? { workspaceId: row.workspaceId, path: row.cwd } : undefined
+  const hasActions = workspaceMenuTarget !== undefined || create !== undefined
+  const runningCount = row.runningSessionCount ?? 0
+  const runningLabel = runningCount > 0
+    ? t(runningCount === 1 ? 'status.workspaceRunning.one' : 'status.workspaceRunning.other', { n: runningCount })
+    : undefined
   const ownRow = (
     <div
-      className={clsx(css.projectRow, menuOpen && css.menuOpen)}
+      className={clsx(css.projectRow, hasActions && css.hasActions, menuOpen && css.menuOpen)}
       data-row-key={`workspace:${group.key}`}
       role="treeitem"
       aria-expanded={row.expanded}
@@ -320,6 +332,12 @@ function ProjectRow({
       <span className={css.projectText}>
         <span className={css.title}>{label}</span>
       </span>
+      {!row.expanded && runningLabel !== undefined && (
+        <span className={css.projectResting} data-workspace-running={runningCount} aria-label={runningLabel} title={runningLabel}>
+          <StateDot state="ongoing" />
+          <span className={css.runningCountBadge}>{runningCount}</span>
+        </span>
+      )}
       <span className={css.rowActions}>
         {workspaceMenuTarget !== undefined && (
           renderFactorySlot('contextMenu.button', {
@@ -353,6 +371,7 @@ function ProjectRow({
         label={row.label}
         cwd={row.cwd === undefined ? undefined : abbreviateHomePath(row.cwd, home)}
         createdAt={row.createdAt}
+        runningCount={runningCount}
         t={t}
       />}
       openDelayMs={800}
@@ -629,6 +648,7 @@ export function SessionNodeItem({
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
   const showStatus = primaryStatus.state !== 'idle'
+  const activeModels = node.runningModelCount ?? ((node.running ? 1 : 0) + node.runningSubagentCount)
   // Archived rows hold their in-place grayed slot, so manual reorder cannot
   // move them. Pinned rows drag within the pinned block: the browser gates
   // their drop targets to fellow pinned rows.
@@ -737,6 +757,15 @@ export function SessionNodeItem({
           actions for existing content are available. */}
       {!row.blank && (
         <span className={css.rowResting}>
+          {!row.archived && primaryStatus.trailingLabel === undefined && activeModels > 0 && (
+            <span
+              className={clsx(css.modelCountBadge, activeModels > 1 && css.modelCountConcurrent)}
+              data-running-models={activeModels}
+              title={t(activeModels === 1 ? 'status.modelsRunning.one' : 'status.modelsRunning.other', { n: activeModels })}
+            >
+              {t(activeModels === 1 ? 'status.modelsCompact.one' : 'status.modelsCompact.other', { n: activeModels })}
+            </span>
+          )}
           <span
             className={clsx(css.time, primaryStatus.trailingLabel === undefined && css.timestamp)}
             aria-hidden={primaryStatus.trailingLabel === undefined ? undefined : true}

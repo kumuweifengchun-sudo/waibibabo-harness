@@ -112,18 +112,21 @@ it('awaits other signers before rejecting and permitting output cleanup', async 
   expect(verifyMacOSRuntimeCode).toHaveBeenCalledWith(join(path, 'b.node'), identity)
 })
 
-it.each(['arm64', 'x64'] as const)('selects %s Node entitlements and keeps helpers JIT-only', async (arch) => {
+it.each(['arm64', 'x64'] as const)('selects %s Node and Obscura V8 entitlements and keeps helpers JIT-only', async (arch) => {
   const path = root()
   mkdirSync(join(path, 'dependencies/node/bin'), { recursive: true })
+  mkdirSync(join(path, 'dependencies/obscura'), { recursive: true })
   const node = join(path, 'dependencies/node/bin/node')
+  const obscura = join(path, 'dependencies/obscura/obscura')
   const addon = join(path, 'addon.node')
   const helpers = ['arm64', 'x64'].map(helperArch => join(path, 'node_modules/@deepseek-ai', `libreoffice-kit-darwin-${helperArch}`, 'bin/dsoffice'))
   const library = join(path, 'node_modules/@deepseek-ai/libreoffice-kit-darwin-arm64/lib/libmergedlo.dylib')
   for (const file of [...helpers, library]) mkdirSync(join(file, '..'), { recursive: true })
-  for (const file of [node, addon, library, ...helpers]) writeFileSync(file, Buffer.from('cffaedfe00000000', 'hex'))
+  for (const file of [node, obscura, addon, library, ...helpers]) writeFileSync(file, Buffer.from('cffaedfe00000000', 'hex'))
   await signMacOSRuntime(path, 'com.example.app', identity, arch)
   const nodePlist = join(import.meta.dirname, '../scripts', arch === 'x64' ? 'node-x64-entitlements.plist' : 'jit-entitlements.plist')
   expect(signMacOSRuntimeCode).toHaveBeenCalledWith(node, expect.any(String), identity, nodePlist)
+  expect(signMacOSRuntimeCode).toHaveBeenCalledWith(obscura, expect.any(String), identity, nodePlist)
   const xml = readFileSync(nodePlist, 'utf8')
   expect(xml).toMatch(/<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\s*\/>/u)
   expect(/<key>com\.apple\.security\.cs\.allow-unsigned-executable-memory<\/key>\s*<true\s*\/>/u.test(xml)).toBe(arch === 'x64')

@@ -33,12 +33,14 @@ export interface AccountInjected {
   refresh: () => Promise<void>
   setAccountOrigin: (origin: string | null) => Promise<void>
   selectGroup: (group: Sub2apiGroupId) => Promise<void>
+  setGroupVisibility: (group: Sub2apiGroupId, visible: boolean) => Promise<void>
   showLogin: (visible: boolean) => void
   showUsage: (visible: boolean) => void
   loadUsage: (query: UsageQuery) => Promise<void>
   setProtocol: (group: Sub2apiGroupId, model: string, protocol: ModelProtocolChoice) => Promise<void>
   setTransport: (group: Sub2apiGroupId, model: string, transport: ModelTransport) => Promise<void>
-  setModelLimits: (limits: ModelLimits) => Promise<void>
+  setModelLimits: (limits: ModelLimits | null) => Promise<void>
+  setGroupLimitOverride: (group: Sub2apiGroupId, limits: ModelLimits | null) => Promise<void>
   setModelLimitOverride: (group: Sub2apiGroupId, model: string, limits: ModelLimits | null) => Promise<void>
 }
 
@@ -70,6 +72,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     /** Product artwork shared by the account page and sign-in dialog. */
     'sub2api.account.brand': { kind: 'single'; scope: 'root'; owner: { size: number } }
+    /** Optional client network/proxy settings rendered inside sign-in and account views. */
+    'sub2api.account.network': { kind: 'single'; scope: 'root'; owner: object }
   }
   interface SlotFactoryMap {
     /** Account content reused without duplicating its branding declaration. */
@@ -78,7 +82,10 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       props: { openBilling?: () => void }
       inject: AccountInjected
       locale: 'sub2api.account'
-      children: { 'sub2api.account.brand': { kind: 'single'; scope: 'root' } }
+      children: {
+        'sub2api.account.brand': { kind: 'single'; scope: 'root' }
+        'sub2api.account.network': { kind: 'single'; scope: 'root' }
+      }
     }
   }
 }
@@ -174,6 +181,7 @@ export function AccountContent({ t, useAccount, signIn, start, verify, cancel, r
     </PlatformPanel>}
     {!registering && view.connection && <AccountConnection key={view.connection.selected ?? 'auto'} view={view.connection}
       busy={busy || signingIn || twoFactor} t={t} setAccountOrigin={setAccountOrigin} />}
+    {!registering && renderSlot('sub2api.account.network', {})}
   </section>
 }
 

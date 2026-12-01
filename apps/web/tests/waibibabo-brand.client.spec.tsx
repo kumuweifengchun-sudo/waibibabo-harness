@@ -10,7 +10,7 @@ it('renders the product name and supplied artwork through the assembled client m
   mountAssembledApp({ bundleDirectories: ['packages/bundle/waibibabo'], exclude: ['@deepseek-ai/dsh-sub2api-account'] })
   expect(await screen.findByText('Waibibabo Harnesss', {}, { timeout: 10000 })).toBeTruthy()
   expect(screen.getByText('WSS')).toBeTruthy()
-  expect(screen.getAllByText('0.1.2')).toHaveLength(2)
+  expect(screen.getAllByText('0.1.3')).toHaveLength(2)
   expect(document.querySelectorAll('img[src*="dsh-waibibabo/assets/colorful-"]').length).toBeGreaterThanOrEqual(2)
   expect(screen.queryByText('DSH 本地构建')).toBeNull()
   expect(screen.queryByText('探索未至之境')).toBeNull()

@@ -34,6 +34,8 @@ export interface Config {
   requestTimeoutMs?: number
   /** Refresh the signed-in account balance at this interval, in milliseconds. */
   accountRefreshIntervalMs?: number
+  /** Revalidate cached platform groups and model catalogs via conditional ETag at this interval, in milliseconds. */
+  catalogRefreshIntervalMs?: number
   /** Bound a user-triggered image generation request. */
   imageTimeoutMs?: number
   /** Bound invoice evidence uploads and downloads. */
@@ -75,6 +77,7 @@ export const Config = z.object({
   allowLoopbackHttp: z.boolean().default(false),
   requestTimeoutMs: z.natural().min(1000).default(30000),
   accountRefreshIntervalMs: z.natural().min(5000).default(60000),
+  catalogRefreshIntervalMs: z.natural().min(10000).default(300000),
   imageTimeoutMs: z.natural().min(1000).default(600000),
   invoiceTimeoutMs: z.natural().min(1000).default(300000),
   imageResponseLimitBytes: z.natural().min(1024).default(128 * 1024 * 1024),

@@ -1,6 +1,14 @@
 {
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": { "rootDir": "src", "outDir": "lib/types", "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo" },
-  "include": ["src/index.ts", "src/product.ts"],
-  "references": [{ "path": "../../../vendor/cordis" }, { "path": "../../llm/llm" }, { "path": "../../core/system-prompt" }]
+  "include": ["src/index.ts", "src/product.ts", "src/proxy.ts"],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/loader" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../llm/llm" },
+    { "path": "../../core/system-prompt" },
+    { "path": "../../settings/settings" },
+    { "path": "../../util/http-proxy" }
+  ]
 }

@@ -87,9 +87,11 @@ export interface PlatformInjected {
   }
   hooks: { account: AccountInjected['hooks']['account']; platform: HostObservable<PlatformState> }
   selectGroup: AccountInjected['selectGroup']
+  setGroupVisibility: AccountInjected['setGroupVisibility']
   setProtocol: AccountInjected['setProtocol']
   setTransport: AccountInjected['setTransport']
   setModelLimits: AccountInjected['setModelLimits']
+  setGroupLimitOverride: AccountInjected['setGroupLimitOverride']
   setModelLimitOverride: AccountInjected['setModelLimitOverride']
   showLogin: AccountInjected['showLogin']
   refresh: AccountInjected['refresh']

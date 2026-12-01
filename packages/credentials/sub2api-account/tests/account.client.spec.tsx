@@ -27,9 +27,10 @@ function account(view: Partial<AccountView> = {}, language = zh, gate = false) {
     sendRegistrationCode: vi.fn(async (_id: string, _email: string, _code: string) => ({ ok: true as const, data: 60 })),
     registerAccount: vi.fn(async () => ({ ok: true as const, data: null })),
     signIn: vi.fn(), start: vi.fn(), verify: vi.fn(), cancel: vi.fn(), openBilling: vi.fn(),
-    refresh: vi.fn(), signOut: vi.fn(), selectGroup: vi.fn(), setAccountOrigin: vi.fn(),
+    refresh: vi.fn(), signOut: vi.fn(), selectGroup: vi.fn(), setGroupVisibility: vi.fn(), setAccountOrigin: vi.fn(),
     showLogin: vi.fn(), showUsage: vi.fn(), loadUsage: vi.fn(),
-    setProtocol: vi.fn(), setTransport: vi.fn(), setModelLimitOverride: vi.fn(), setModelLimits: vi.fn() }
+    setProtocol: vi.fn(), setTransport: vi.fn(), setGroupLimitOverride: vi.fn(),
+    setModelLimitOverride: vi.fn(), setModelLimits: vi.fn() }
   const props = { ...actions, useAccount: bindSnapshotSelector(store),
     useUsage: bindSnapshotSelector(createSnapshotStore(initialUsageState(new Date(2026, 10, 12)))),
     renderFactorySlot: vi.fn(), useFactorySlot: vi.fn(),

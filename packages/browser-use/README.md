@@ -27,6 +27,7 @@ Choose one provider and mount the shared registration service.
 | Package | Role | ctx key |
 |---|---|---|
 | [`browser-use`](browser-use/README.md) | Exclusive named provider registration | `ctx.browserUse` |
+| [`browser-use-obscura`](browser-use-obscura/README.md) | Built-in optional Obscura MCP AI browser bundle | — |
 
 <a id="related-documentation"></a>
 ## Related documentation

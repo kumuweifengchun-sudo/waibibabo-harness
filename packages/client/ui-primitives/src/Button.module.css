@@ -13,6 +13,15 @@
   color: var(--dsw-alias-label-primary);
   background: transparent;
   padding: 0 14px;
+  transition:
+    background-color 140ms var(--dsw-ease-out),
+    color 140ms var(--dsw-ease-out),
+    opacity 140ms var(--dsw-ease-out),
+    transform 130ms var(--dsw-spring-press);
+}
+
+.button:active:not(:disabled) {
+  transform: scale(0.975);
 }
 
 .button:disabled {
@@ -81,4 +90,14 @@
   height: 16px;
   align-items: center;
   justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    transition: none;
+  }
+
+  .button:active:not(:disabled) {
+    transform: none;
+  }
 }

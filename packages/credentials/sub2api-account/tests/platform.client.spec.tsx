@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import { createPlatformClient, type PlatformRemote } from '../src/client/platform-client.ts'
-import { ModelSection } from '../src/client/ModelSection.tsx'
+import { formatTokenCapacity, ModelSection } from '../src/client/ModelSection.tsx'
 import { ImagePanel } from '../src/client/ImagePanel.tsx'
 import { BillingSection } from '../src/client/BillingSection.tsx'
 import { InvoiceSection } from '../src/client/InvoiceSection.tsx'
@@ -42,8 +42,10 @@ function fixture(plans: CheckoutView['plans'] = [], generatedImages?: PlatformPr
     registrationOptions: vi.fn(), sendRegistrationCode: vi.fn(), registerAccount: vi.fn(),
     signIn: vi.fn(async () => {}), start: vi.fn(async () => {}), verify: vi.fn(async () => {}), cancel: vi.fn(async () => {}),
     signOut: vi.fn(async () => {}), refresh: vi.fn(async () => {}), selectGroup: vi.fn(async () => {}),
+    setGroupVisibility: vi.fn(async () => {}),
     setAccountOrigin: vi.fn(async () => {}),
     setProtocol: vi.fn(async () => {}), setTransport: vi.fn(async () => {}),
+    setGroupLimitOverride: vi.fn(async () => {}),
     setModelLimitOverride: vi.fn(async () => {}), setModelLimits: vi.fn(async () => {}),
     showLogin: vi.fn(), showUsage: vi.fn(), loadUsage: vi.fn(async () => {}) }
   const remote = {
@@ -130,6 +132,10 @@ it('places platform protocol controls in Models and requires consent for an HTTP
   expect(screen.getByRole('button', { name: zh.gatewayApply })).toHaveProperty('disabled', true)
   fireEvent.click(screen.getByLabelText(zh.gatewayConsent))
   await expect(`${document.body.textContent}\n`).toMatchFileSnapshot('./expected/platform-models.txt')
+  const visibility = screen.getByRole('switch', { name: `Standard · ${zh.groupVisibleInPicker}` })
+  expect(visibility.getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(visibility)
+  expect(f.actions.setGroupVisibility).toHaveBeenCalledWith('3', false)
   fireEvent.click(screen.getByRole('button', { name: zh.gatewayApply }))
   await waitFor(() => { expect(f.remote.setGateway).toHaveBeenCalledWith('http://39.106.5.29', true) })
 })
@@ -598,18 +604,20 @@ it('shows subscription creation progress and a channel failure beside its action
   expect(screen.getByRole('button', { name: zh.billingSubscribe }).parentElement?.textContent).toContain(zh.paymentGatewayError)
 })
 
-it('saves preset model budgets and prevents an input/output allocation beyond its context', async () => {
+it('saves preset model budgets and prevents an input/output allocation beyond its context', () => {
   const f = fixture()
   render(<ModelSection {...f.props} />)
-  expect(screen.getByLabelText(zh.modelContextWindow)).toHaveProperty('value', '262144')
-  fireEvent.change(screen.getByLabelText(zh.modelContextPreset), { target: { value: '1048576' } })
-  expect(screen.getByLabelText(zh.modelMaxInput)).toHaveProperty('value', '1015808')
-  fireEvent.click(screen.getByRole('button', { name: zh.modelLimitsSave }))
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${zh.modelLimitsTitle}(?!说明)`, 'u') }))
+  const fallbackForm = screen.getByRole('form', { name: zh.modelLimitsTitle })
+  expect(within(fallbackForm).getByLabelText(zh.modelContextWindow)).toHaveProperty('value', '262144')
+  fireEvent.click(within(fallbackForm).getByRole('button', { name: '1M' }))
+  expect(within(fallbackForm).getByLabelText(zh.modelMaxInput)).toHaveProperty('value', '1015808')
+  fireEvent.click(within(fallbackForm).getByRole('button', { name: zh.modelLimitsSave }))
   expect(f.actions.setModelLimits).toHaveBeenCalledWith({ contextWindow: 1048576, maxInputTokens: 1015808, maxOutputTokens: 32768 })
-  fireEvent.change(screen.getByLabelText(zh.modelContextPreset), { target: { value: '486400' } })
-  expect(screen.getByLabelText(zh.modelContextWindow)).toHaveProperty('value', '486400')
-  fireEvent.change(screen.getByLabelText(zh.modelMaxInput), { target: { value: '486400' } })
-  expect(screen.getByRole('button', { name: zh.modelLimitsSave })).toHaveProperty('disabled', true)
+  fireEvent.click(within(fallbackForm).getByRole('button', { name: '475K' }))
+  expect(within(fallbackForm).getByLabelText(zh.modelContextWindow)).toHaveProperty('value', '486400')
+  fireEvent.change(within(fallbackForm).getByLabelText(zh.modelMaxInput), { target: { value: '486400' } })
+  expect(within(fallbackForm).getByRole('button', { name: zh.modelLimitsSave })).toHaveProperty('disabled', true)
   expect(screen.getByRole('alert').textContent).toBe(zh.modelLimitsInvalid)
 })
 
@@ -649,6 +657,26 @@ it('keeps the invoice retry key and evidence unchanged after an uncertain result
   await f.platform.injected.submitInvoice()
   expect(f.remote.saveInvoice.mock.calls.map((call: Parameters<PlatformRemote['saveInvoice']>) => call[0].requestKey))
     .toEqual([original.requestKey, original.requestKey])
+  expect(f.platform.injected.hooks.platform.getSnapshot().invoiceUncertain).toBe(false)
+})
+
+it('clears uncertain invoice edits when a list refresh observes a newer server version or retry returns 409 conflict', async () => {
+  const f = fixture()
+  f.remote.getInvoice.mockResolvedValue({ ok: true, value: { ok: true, data: invoice } })
+  await f.platform.injected.openInvoice(invoice.id)
+  f.remote.saveInvoice.mockResolvedValueOnce({ ok: true, value: { ok: false, error: 'uncertain' } })
+  await f.platform.injected.submitInvoice()
+  expect(f.platform.injected.hooks.platform.getSnapshot().invoiceUncertain).toBe(true)
+  f.remote.getInvoices.mockResolvedValueOnce({ ok: true, value: { ok: true, data: { items: [{ ...invoice, version: 2 }], total: 1 } } })
+  await f.platform.injected.loadInvoices()
+  expect(f.platform.injected.hooks.platform.getSnapshot().invoiceUncertain).toBe(false)
+
+  await f.platform.injected.openInvoice(invoice.id)
+  f.remote.saveInvoice.mockResolvedValueOnce({ ok: true, value: { ok: false, error: 'uncertain' } })
+  await f.platform.injected.submitInvoice()
+  expect(f.platform.injected.hooks.platform.getSnapshot().invoiceUncertain).toBe(true)
+  f.remote.saveInvoice.mockResolvedValueOnce({ ok: true, value: { ok: false, error: 'conflict' } })
+  await f.platform.injected.submitInvoice()
   expect(f.platform.injected.hooks.platform.getSnapshot().invoiceUncertain).toBe(false)
 })
 
@@ -822,17 +850,113 @@ it('changes the generated-image download directory and reveals the saved file', 
   await waitFor(() => { expect(downloads.reveal).toHaveBeenCalledExactlyOnceWith('D:/Pictures/generated.png') })
 })
 
-it('edits a single model allocation independently and can restore global inheritance', async () => {
+it('edits a single model allocation inline and can restore inheritance or fallback defaults', () => {
   const f = fixture()
   const own = { contextWindow: 131072, maxInputTokens: 98304, maxOutputTokens: 32768 }
-  f.account.set({ ...f.account.getSnapshot(), view: { ...f.view, modelLimitOverrides: { 'gpt-5.1': own } } })
+  f.account.set({ ...f.account.getSnapshot(), view: {
+    ...f.view,
+    modelLimitsCustomized: true,
+    effectiveModelLimits: { 'gpt-5.1': { contextWindow: 486400, maxOutputTokens: 32768, source: 'auto' } },
+    modelLimitOverrides: { 'gpt-5.1': own },
+  } })
   render(<ModelSection {...f.props} />)
-  fireEvent.change(screen.getByRole('combobox', { name: zh.modelOverrideTitle }), { target: { value: 'gpt-5.1' } })
+  expect(screen.getByText('475K · 自动')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${zh.modelLimitsTitle}(?!说明)`, 'u') }))
+  fireEvent.click(screen.getByRole('button', { name: zh.modelRestoreAuto }))
+  expect(f.actions.setModelLimits).toHaveBeenCalledWith(null)
+
+  fireEvent.click(screen.getByRole('button', { name: `gpt-5.1 · ${zh.modelCapacityEdit}` }))
   const form = screen.getByRole('form', { name: 'gpt-5.1 · ' + zh.modelOverrideTitle })
   fireEvent.change(within(form).getByLabelText(zh.modelMaxOutput), { target: { value: '16384' } })
   fireEvent.click(within(form).getByRole('button', { name: zh.modelLimitsSave }))
   expect(f.actions.setModelLimitOverride).toHaveBeenCalledWith('3', 'gpt-5.1', { ...own, maxOutputTokens: 16384 })
-  expect(f.actions.setModelLimits).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: zh.modelRestoreGlobal }))
+  expect(f.actions.setModelLimits).toHaveBeenCalledTimes(1)
+  fireEvent.click(within(form).getByRole('button', { name: zh.modelRestoreGlobal }))
   expect(f.actions.setModelLimitOverride).toHaveBeenLastCalledWith('3', 'gpt-5.1', null)
+})
+
+it('switches between group cards and configures group-wide capacity via pills and custom drawers', () => {
+  const f = fixture()
+  f.account.set({ ...f.account.getSnapshot(), view: {
+    ...f.view,
+    groups: [
+      { id: '3' as Sub2apiGroupId, name: 'Standard', platform: 'openai', imageGeneration: true, modelCount: 2 },
+      { id: '9' as Sub2apiGroupId, name: 'Grok Heavy', platform: 'grok', imageGeneration: false, modelCount: 4 },
+    ],
+    effectiveModelLimits: { 'gpt-5.1': { contextWindow: 486400, maxOutputTokens: 32768, source: 'auto' } },
+  } })
+  const { rerender } = render(<ModelSection {...f.props} />)
+  fireEvent.click(screen.getByRole('button', { name: /Grok Heavy/u }))
+  expect(f.actions.selectGroup).toHaveBeenCalledWith('9')
+
+  fireEvent.click(screen.getByRole('button', { name: `gpt-5.1 · ${zh.modelCapacityEdit}` }))
+  const autoForm = screen.getByRole('form', { name: 'gpt-5.1 · ' + zh.modelOverrideTitle })
+  expect(within(autoForm).getByLabelText(zh.modelContextWindow)).toHaveProperty('value', '486400')
+
+  const groupPills = screen.getByRole('group', { name: zh.groupLimitsLabel })
+  fireEvent.click(within(groupPills).getByRole('button', { name: '1M' }))
+  expect(f.actions.setGroupLimitOverride).toHaveBeenCalledWith('3', {
+    contextWindow: 1048576, maxInputTokens: 1015808, maxOutputTokens: 32768,
+  })
+
+  const customGroup = { contextWindow: 524288, maxInputTokens: 491520, maxOutputTokens: 32768 }
+  f.account.set({ ...f.account.getSnapshot(), view: { ...f.view, groupLimitOverride: customGroup } })
+  rerender(<ModelSection {...f.props} />)
+  const updatedGroupPills = screen.getByRole('group', { name: zh.groupLimitsLabel })
+  expect(within(updatedGroupPills).getByText('自定义（512K）')).toBeTruthy()
+  fireEvent.click(within(updatedGroupPills).getByRole('button', { name: zh.groupLimitsAuto }))
+  expect(f.actions.setGroupLimitOverride).toHaveBeenLastCalledWith('3', null)
+
+  fireEvent.click(within(updatedGroupPills).getByRole('button', { name: '自定义（512K）' }))
+  const groupForm = screen.getByRole('form', { name: 'Standard · ' + zh.groupLimitsLabel })
+  fireEvent.change(within(groupForm).getByLabelText(zh.modelMaxOutput), { target: { value: '16384' } })
+  fireEvent.click(within(groupForm).getByRole('button', { name: zh.modelLimitsSave }))
+  expect(f.actions.setGroupLimitOverride).toHaveBeenLastCalledWith('3', { ...customGroup, maxOutputTokens: 16384 })
+  fireEvent.click(within(groupForm).getByRole('button', { name: zh.groupRestoreAuto }))
+  expect(f.actions.setGroupLimitOverride).toHaveBeenLastCalledWith('3', null)
+  expect([1_048_576, 1_000_000, 486_400, 262_144, 200_000, 1_500].map(formatTokenCapacity))
+    .toEqual(['1M', '1M', '475K', '256K', '200K', '1500'])
+})
+
+it('collapses disabled groups by default when enabled groups exist and shows all groups when none are enabled', () => {
+  const f = fixture()
+  const groups = [
+    { id: '3' as Sub2apiGroupId, name: 'Standard', platform: 'openai', imageGeneration: true, modelCount: 2 },
+    { id: '9' as Sub2apiGroupId, name: 'Grok Heavy', platform: 'grok', imageGeneration: false, modelCount: 4 },
+    { id: '12' as Sub2apiGroupId, name: 'Claude Max', platform: 'anthropic', imageGeneration: false, modelCount: 8 },
+  ]
+  f.account.set({ ...f.account.getSnapshot(), view: {
+    ...f.view,
+    groups,
+    hiddenGroups: ['9' as Sub2apiGroupId, '12' as Sub2apiGroupId],
+  } })
+  const { rerender } = render(<ModelSection {...f.props} />)
+  expect(screen.getByText('Standard')).toBeTruthy()
+  expect(screen.queryByText('Grok Heavy')).toBeNull()
+  expect(screen.queryByText('Claude Max')).toBeNull()
+
+  const toggle = screen.getByRole('button', { name: new RegExp(`${zh.disabledGroups}.*2`, 'u') })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByText('Grok Heavy')).toBeTruthy()
+  expect(screen.getByText('Claude Max')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('switch', { name: `Grok Heavy · ${zh.groupVisibleInPicker}` }))
+  expect(f.actions.setGroupVisibility).toHaveBeenCalledWith('9', true)
+
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByText('Grok Heavy')).toBeNull()
+
+  f.account.set({ ...f.account.getSnapshot(), view: {
+    ...f.view,
+    groups,
+    hiddenGroups: ['3' as Sub2apiGroupId, '9' as Sub2apiGroupId, '12' as Sub2apiGroupId],
+  } })
+  rerender(<ModelSection {...f.props} />)
+  expect(screen.queryByRole('button', { name: new RegExp(zh.disabledGroups, 'u') })).toBeNull()
+  expect(screen.getByText('Standard')).toBeTruthy()
+  expect(screen.getByText('Grok Heavy')).toBeTruthy()
+  expect(screen.getByText('Claude Max')).toBeTruthy()
 })

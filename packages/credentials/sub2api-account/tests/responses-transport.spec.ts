@@ -4,6 +4,12 @@ import { once } from 'node:events'
 import { afterEach, expect, it } from 'vitest'
 import WebSocket, { WebSocketServer } from 'ws'
 import { BlockAssembler, createUserMessage, type Message } from '@deepseek-ai/dsh-llm'
+
+declare module '@deepseek-ai/dsh-llm/types' {
+  interface LlmRequestPurposeMap {
+    'session-title': true
+  }
+}
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ResponsesTransport } from '../src/responses-transport.ts'
@@ -452,4 +458,50 @@ it('continues with tool results after the SDK omits output status and normalizes
   const result = { type: 'function_call_output', call_id: item.call_id, output: 'contents' }
   await (await f.call({ input: [input, { ...replay, arguments: '{"path":"a.txt"}' }, result] })).text()
   expect(f.frames[1]).toMatchObject({ previous_response_id: 'resp_tool', input: [result] })
+})
+
+it('falls back on handshake HTTP 429 socket-cap rejection while preserving account-quota 429 headers', async () => {
+  const f = await fixture()
+  f.server.removeAllListeners('upgrade')
+  let mode: 'socket-cap' | 'quota' = 'socket-cap'
+  f.server.on('upgrade', (_request, socket) => {
+    const payload = mode === 'socket-cap'
+      ? JSON.stringify({ error: { type: 'rate_limit_error', code: 'websocket_connection_limit_reached', message: 'Too many open WebSocket connections' } })
+      : JSON.stringify({ error: { type: 'rate_limit_error', code: 'rate_limit_exceeded', message: 'Account RPM exceeded' } })
+    socket.end(`HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nRetry-After: 5\r\nContent-Length: ${Buffer.byteLength(payload)}\r\nConnection: close\r\n\r\n${payload}`)
+  })
+  const input = [{ role: 'user', content: 'hello' }]
+  expect(await (await f.call({ input })).text()).toContain('http-fixture')
+  expect(f.posts).toHaveLength(1)
+
+  f.transport.clear()
+  mode = 'quota'
+  const quota = await f.call({ input })
+  expect(quota.status).toBe(429)
+  expect(quota.headers.get('retry-after')).toBe('5')
+  expect(await quota.json()).toMatchObject({ error: { code: 'rate_limit_exceeded' } })
+  expect(f.posts).toHaveLength(1)
+})
+
+it('routes session-title auxiliary calls over HTTP with isolated turn metadata without preempting main WS', async () => {
+  let seenTurnMetadata: string | string[] | undefined
+  const f = await accountFixture({
+    protocol: 'auto', models: ['gpt-5.1'], responsesTransport: 'auto',
+    feature: (req) => {
+      if (req.url === '/v1/responses') seenTurnMetadata = req.headers['x-codex-turn-metadata']
+      return false
+    },
+  })
+  const ws = attach(f.server, (socket) => { complete(socket, 'resp_main') })
+  await f.account.signInWithPassword('user@example.com', 'fake-password')
+  const msg = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] })
+  const titleAssembler = new BlockAssembler()
+  for await (const chunk of f.context.llm.stream({
+    provider: 'sub2api-u7-g3', model: 'gpt-5.1', sessionId: SessionId('shared-session'),
+    purpose: 'session-title', messages: [msg],
+  })) titleAssembler.push(chunk)
+  expect(titleAssembler.finish).toMatchObject({ kind: 'stop' })
+  expect(ws.requests).toHaveLength(0)
+  expect(f.requests.filter(request => request.path === '/v1/responses')).toHaveLength(1)
+  expect(seenTurnMetadata).toBe(JSON.stringify({ request_kind: 'session_title' }))
 })

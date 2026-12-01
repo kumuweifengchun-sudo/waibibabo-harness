@@ -83,7 +83,7 @@ function MessageItem({ node, t: translate, referenceLabels, skillNames }: Messag
   }
   const props: Partial<Omit<ChatNodeViewProps, 'node'>> & { node: ChatConversationViewNode } = {
     node: viewNode, t: translate, loadImage: unusedImageLoader, renderFactorySlot: renderUserFactory,
-    openFile: vi.fn(), useChat: useDetachedChat,
+    openFile: vi.fn(), useChat: useDetachedChat, useAccess: () => true,
   }
   switch (node.kind) {
     case 'user':
@@ -1176,6 +1176,121 @@ describe('user file attachments', () => {
       view.getByTitle(name).querySelector('svg')?.innerHTML,
     )
     expect(new Set(icons).size).toBe(icons.length)
-    expect(view.getByText('summarize these')).toBeTruthy()
+    expect( view.getByText('summarize these') ).toBeTruthy()
+  })
+})
+
+describe('user message inline editor', () => {
+  it('opens inline edit, manages retained attachments, handles busy/errors, and submits edits', async () => {
+    let resolveSubmit: ((failure: string | null) => void) | undefined
+    const editMessage = vi.fn(() => new Promise<string | null>((resolve) => { resolveSubmit = resolve }))
+    const imageLoader = Object.assign(
+      vi.fn(() => Promise.resolve('blob:preview')),
+      { peek: vi.fn((img: { name?: string }) => img.name === 'cached.png' ? 'blob:cached' : undefined) },
+    )
+    const renderUserFactory: ChatNodeViewProps['renderFactorySlot'] = (name, input) => {
+      if (name !== 'conversation.chat.user.content') throw new Error(`Unexpected user Factory: ${name}`)
+      return renderUserContent(input as UserContentInput, renderUserImages, t)
+    }
+    const viewNode: ChatConversationViewNode = {
+      key: 'fixture:user:5',
+      kind: 'user',
+      id: '5',
+      target: 'chat',
+      anchorSeq: 5,
+      location: { kind: 'session' },
+      visibility: 'visible',
+      data: {
+        kind: 'user',
+        seq: 5,
+        time: 5_000,
+        content: [
+          { type: 'image', attachment: { attachmentId: 'img-cached', name: 'cached.png', mediaType: 'image/png', bytes: 10, width: 1, height: 1 } },
+          { type: 'image', attachment: { attachmentId: 'img-unnamed', mediaType: 'image/png', bytes: 10, width: 1, height: 1 } },
+          { type: 'file', attachment: { attachmentId: 'file-doc', name: 'spec.md', bytes: 64 } },
+          { type: 'text', text: 'original prompt' },
+        ] as never,
+        source: null,
+      },
+    }
+    const baseProps = {
+      node: viewNode as ChatConversationViewNode & { kind: 'user' },
+      t,
+      loadImage: imageLoader as never,
+      renderFactorySlot: renderUserFactory,
+      openFile: vi.fn(),
+      useChat: useDetachedChat,
+    }
+
+    const denied = render(
+      <UserMessageNodeView
+        {...baseProps as unknown as ChatNodeViewProps<'user'>}
+        {...userSlots}
+        useAccess={(action: string) => action !== 'session/prompt'}
+        editMessage={editMessage}
+      />,
+    )
+    expect(denied.queryByRole('button', { name: '编辑消息' })).toBeNull()
+    denied.unmount()
+
+    render(
+      <UserMessageNodeView
+        {...baseProps as unknown as ChatNodeViewProps<'user'>}
+        {...userSlots}
+        useAccess={() => true}
+        editMessage={editMessage}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: '编辑消息' }))
+
+    const input = screen.getByRole('textbox', { name: '编辑消息内容' })
+    expect((input as HTMLTextAreaElement).value).toBe('original prompt')
+    expect(screen.getByTitle('cached.png').querySelector('img')?.getAttribute('src')).toBe('blob:cached')
+    expect(screen.getByTitle('image-2.png').querySelector('svg')).toBeTruthy()
+    expect(screen.getByTitle('spec.md')).toBeTruthy()
+    expect(screen.getByText('从此处重新开始对话，已修改的本地文件不会自动回滚')).toBeTruthy()
+
+    // Cancel and reopen.
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('textbox', { name: '编辑消息内容' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '编辑消息' }))
+
+    const reopened = screen.getByRole('textbox', { name: '编辑消息内容' })
+    fireEvent.click(screen.getByRole('button', { name: '移除附件 image-2.png' }))
+    expect(screen.queryByTitle('image-2.png')).toBeNull()
+
+    // Remove remaining attachments and clear text -> Enter is ignored and Send is disabled.
+    fireEvent.click(screen.getByRole('button', { name: '移除附件 cached.png' }))
+    fireEvent.click(screen.getByRole('button', { name: '移除附件 spec.md' }))
+    fireEvent.change(reopened, { target: { value: '   ' } })
+    expect(screen.getByRole('button', { name: '发送' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.keyDown(reopened, { key: 'Enter' })
+    expect(editMessage).not.toHaveBeenCalled()
+
+    // Restore via Escape + reopen so attachments are back, then submit via Enter.
+    fireEvent.keyDown(reopened, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '编辑消息' }))
+    const activeInput = screen.getByRole('textbox', { name: '编辑消息内容' })
+    fireEvent.change(activeInput, { target: { value: 'updated prompt' } })
+    fireEvent.keyDown(activeInput, { key: 'Enter' })
+    expect(editMessage).toHaveBeenCalledWith(5, {
+      text: 'updated prompt',
+      retainedAttachmentIds: ['img-cached', 'img-unnamed', 'file-doc'],
+    })
+
+    // Duplicate Enter and Escape while submitting are ignored.
+    fireEvent.keyDown(activeInput, { key: 'Enter' })
+    fireEvent.keyDown(activeInput, { key: 'Escape' })
+    expect(editMessage).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: '正在发送…' })).toBeTruthy()
+
+    // Failure keeps draft and displays alert.
+    await act(async () => { resolveSubmit?.('模型不支持图片'); await Promise.resolve() })
+    expect(screen.getByRole('alert').textContent).toBe('模型不支持图片')
+
+    // Retry via button click and succeed -> closes editor.
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    await act(async () => { resolveSubmit?.(null); await Promise.resolve() })
+    expect(screen.queryByRole('textbox', { name: '编辑消息内容' })).toBeNull()
   })
 })

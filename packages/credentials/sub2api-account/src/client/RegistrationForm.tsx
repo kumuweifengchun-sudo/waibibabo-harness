@@ -52,11 +52,18 @@ export function RegistrationForm({ t, origin, initialEmail, busy, registrationOp
   const mismatch = !!confirmation && password !== confirmation
   const submitReady = ready && password.length >= 6 && password === confirmation && error !== 'registration-unknown'
     && (!options.emailVerification || sent && !!emailCode.trim())
+  const resetIfInvalidated = (code: AccountFailure) => {
+    if (code === 'registration-expired' || code === 'registration-code' || code === 'email-exists' || code === 'email-domain') {
+      setSent(false)
+      setId(randomUUID() as RegistrationId)
+    }
+    setError(code)
+  }
   const send = async () => {
     setError(null)
     const result = await sendRegistrationCode(id, email.trim(), registrationCode.trim())
     if (result.ok) { setSent(true); setSeconds(result.data) }
-    else setError(result.error)
+    else resetIfInvalidated(result.error)
   }
   const submit = async () => {
     if (!submitReady) return
@@ -64,7 +71,7 @@ export function RegistrationForm({ t, origin, initialEmail, busy, registrationOp
     const result = await registerAccount({ id, email: email.trim(), registrationCode: registrationCode.trim(), password,
       emailCode: emailCode.trim(), affiliate: affiliate.trim(), promo: promo.trim() })
     if (result.ok) back(email.trim())
-    else setError(result.error)
+    else resetIfInvalidated(result.error)
   }
   return <PlatformPanel title={t('registerAccount')} help={options?.enabled && !options.captcha && options.notice &&
     <PlatformHelp t={t} topic={t('signupNotice')} text={options.notice} />}>
