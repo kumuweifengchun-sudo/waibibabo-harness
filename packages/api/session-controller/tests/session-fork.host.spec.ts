@@ -49,7 +49,9 @@ async function composed(workspaces: readonly Workspace[] = []): Promise<Context>
       })
       const agent = {} as Agent
       const agentCtx = ownerCtx
-      Object.assign(agent, { id: session.id, session, status: 'idle', ctx: agentCtx })
+      Object.assign(agent, {
+        id: session.id, session, status: 'idle', ctx: agentCtx, inbox: { nextTurn: [], nextStep: [], clear() {} },
+      })
       await options.setup?.(agentCtx, agent)
       await ctx.agents.register(agent)
       return { agent, dispose: () => Promise.resolve() }
@@ -781,5 +783,87 @@ describe('sessions.fork', () => {
       expect(childStandalone.session.inheritedEventCount).toBe(standalone.seq)
       expect(childStandalone.model.current()).toEqual({ provider: 'plain-provider', model: 'plain-model' })
     }
+  })
+
+  it('drops source inbox splices when editing real followup turns so the original prompt is never replayed', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    const harness = await mountAgentLoopTestHarness(ctx)
+    const adapter = new MockAdapter(Array.from({ length: 12 }, () => textResponse('reply')))
+    ctx.llm.registerAdapter(['mock'], adapter)
+    ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+
+    const userTexts = (session: { deriveMessages(): readonly { role: string; content: readonly { type: string; text?: string }[] }[] }) =>
+      session.deriveMessages().flatMap(item => item.role === 'user'
+        ? item.content.flatMap(part => part.type === 'text' && part.text !== undefined ? [part.text] : []) : [])
+
+    // 1. Real Turn 1 via followup: seq 0 is agent/inbox/spliced before turn/start.
+    const source1 = await harness.create(sid('edit-real-turn-1'), { provider: 'mock', model: 'mock' })
+    source1.followup(message('original turn 1'))
+    await source1.whenIdle()
+    const m1 = source1.session.snapshotEvents().find(event => event.type === 'user/message')!
+    const proxy = await createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }), cwd: '/tmp',
+    })
+    const forked1 = await proxy.fork({ sessionId: source1.id, beforeMessageSeq: m1.seq })
+    if (!forked1.ok) throw forked1.error
+    const child1 = ctx.agents.get(forked1.value.sessionId)!
+    expect(child1.session.inheritedEventCount).toBe(0)
+    expect(child1.session.header.isSeeded).toBe(false)
+    expect(child1.inbox.nextTurn).toEqual([])
+    expect(child1.inbox.nextStep).toEqual([])
+    const beforeChild1 = adapter.requests.length
+    child1.followup(message('edited turn 1'))
+    await child1.whenIdle()
+    expect(userTexts(child1.session)).toEqual(['edited turn 1'])
+    expect(adapter.requests.slice(beforeChild1)).toHaveLength(1)
+
+    // 2. Real Turn 1 preceded by model/selection + agent/inbox/spliced stays unseeded and keeps selection.
+    const sourceWithModel = await harness.create(sid('edit-real-turn-1-model'), { provider: 'mock', model: 'mock' })
+    sourceWithModel.model.select({ provider: 'mock', model: 'mock' })
+    sourceWithModel.followup(message('with selection'))
+    await sourceWithModel.whenIdle()
+    const mWithModel = sourceWithModel.session.snapshotEvents().find(event => event.type === 'user/message')!
+    const forkedWithModel = await proxy.fork({ sessionId: sourceWithModel.id, beforeMessageSeq: mWithModel.seq })
+    if (!forkedWithModel.ok) throw forkedWithModel.error
+    const childWithModel = ctx.agents.get(forkedWithModel.value.sessionId)!
+    expect(childWithModel.session.inheritedEventCount).toBe(0)
+    expect(childWithModel.session.header.isSeeded).toBe(false)
+    expect(childWithModel.inbox.nextTurn).toEqual([])
+    expect(childWithModel.inbox.nextStep).toEqual([])
+    expect(childWithModel.model.current()).toEqual({ provider: 'mock', model: 'mock' })
+
+    // 3. Real Turn 2 via idle followup: excludes Turn 2's pre-turn inbox splice.
+    source1.followup(message('original turn 2'))
+    await source1.whenIdle()
+    const m2 = source1.session.snapshotEvents().findLast(event => event.type === 'user/message')!
+    const forked2 = await proxy.fork({ sessionId: source1.id, beforeMessageSeq: m2.seq })
+    if (!forked2.ok) throw forked2.error
+    const child2 = ctx.agents.get(forked2.value.sessionId)!
+    expect(child2.inbox.nextTurn).toEqual([])
+    expect(child2.inbox.nextStep).toEqual([])
+    const beforeChild2 = adapter.requests.length
+    child2.followup(message('edited turn 2'))
+    await child2.whenIdle()
+    expect(userTexts(child2.session)).toEqual(['original turn 1', 'edited turn 2'])
+    expect(adapter.requests.slice(beforeChild2)).toHaveLength(1)
+
+    // 4. Turn 2 queued while Turn 1 was still running (inbox splice sits before Turn 1's turn/end).
+    const sourceQueued = await harness.create(sid('edit-queued-turn-2'), { provider: 'mock', model: 'mock' })
+    sourceQueued.followup(message('queued turn 1'))
+    sourceQueued.followup(message('queued turn 2'))
+    await sourceQueued.whenIdle()
+    const mQueued2 = sourceQueued.session.snapshotEvents().findLast(event => event.type === 'user/message')!
+    const forkedQueued = await proxy.fork({ sessionId: sourceQueued.id, beforeMessageSeq: mQueued2.seq })
+    if (!forkedQueued.ok) throw forkedQueued.error
+    const childQueued = ctx.agents.get(forkedQueued.value.sessionId)!
+    expect(childQueued.inbox.nextTurn).toEqual([])
+    expect(childQueued.inbox.nextStep).toEqual([])
+    const beforeQueued = adapter.requests.length
+    childQueued.followup(message('edited queued turn 2'))
+    await childQueued.whenIdle()
+    expect(userTexts(childQueued.session)).toEqual(['queued turn 1', 'edited queued turn 2'])
+    expect(adapter.requests.slice(beforeQueued)).toHaveLength(1)
   })
 })

@@ -86,8 +86,9 @@ function latestCompletedPrefixBoundary(events: readonly SessionEvent[]): Session
 
 /**
  * Resolve the cut position immediately preceding a recorded `user/message` event.
- * A message that opens a turn cuts before its `turn/start` (yielding `'before-start'`
- * on the first turn); a mid-turn steering message cuts at `messageSeq - 1`.
+ * A message that opens a turn cuts before its `turn/start` and any preceding
+ * inbox splices (yielding `'before-start'` when only pre-turn setup or inbox
+ * events precede it); a mid-turn steering message cuts at `messageSeq - 1`.
  */
 function cutBeforeUserMessage(events: readonly SessionEvent[], messageSeq: SessionSeq): SessionSeq | 'before-start' | undefined {
   const target = events[messageSeq]
@@ -104,7 +105,14 @@ function cutBeforeUserMessage(events: readonly SessionEvent[], messageSeq: Sessi
       hasEarlierTurnPrompt = true
     }
   }
-  const cut = hasEarlierTurnPrompt ? messageSeq - 1 : (turnStartSeq ?? messageSeq) - 1
+  let cut = hasEarlierTurnPrompt ? messageSeq - 1 : (turnStartSeq ?? messageSeq) - 1
+  if (!hasEarlierTurnPrompt && turnStartSeq !== undefined) {
+    while (cut >= 0 && events[cut]?.type === 'agent/inbox/spliced') cut--
+    if (cut >= 0 && events.slice(0, cut + 1).every(event =>
+      event.type === 'agent/inbox/spliced' || event.type === 'model/selection')) {
+      return 'before-start'
+    }
+  }
   return cut < 0 ? 'before-start' : SessionSeq(cut)
 }
 
@@ -346,6 +354,7 @@ export class SessionCommandController {
         },
         setup: composition.setup,
       })
+      childHandle.agent.inbox.clear()
       if (sourceSelection !== null) childHandle.agent.model.select(sourceSelection)
     } catch (error) {
       throw new RemoteError(

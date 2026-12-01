@@ -4,6 +4,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Agent, AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createInboxStub } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
@@ -179,7 +180,7 @@ function completedSession(
 
 function resolvedHandle(ctx: Context, sessionId: SessionId): AgentHandle {
   return {
-    agent: { id: sessionId, status: 'idle', ctx } as Agent,
+    agent: { id: sessionId, status: 'idle', ctx, inbox: createInboxStub() } as Agent,
     dispose: () => Promise.resolve(),
   }
 }

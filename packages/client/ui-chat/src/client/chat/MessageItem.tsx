@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { AttachmentId, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -384,6 +384,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
   const [draft, setDraft] = useState('')
   const [retained, setRetained] = useState<readonly EditableAttachmentItem[]>([])
   const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
 
   const openEditor = (): void => {
@@ -394,26 +395,31 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
   }
 
   const cancelEditor = (): void => {
-    if (submitting) return
+    if (submittingRef.current) return
     setEditing(false)
     setError(null)
   }
 
   const submitEdit = async (): Promise<void> => {
-    if (submitting || editMessage === undefined) return
+    if (submittingRef.current || editMessage === undefined) return
     if (draft.trim() === '' && retained.length === 0) return
+    submittingRef.current = true
     setSubmitting(true)
     setError(null)
-    const failure = await editMessage(data.seq, {
-      text: draft,
-      retainedAttachmentIds: retained.map(item => item.attachmentId),
-    })
-    setSubmitting(false)
-    if (failure !== null) {
-      setError(failure)
-      return
+    try {
+      const failure = await editMessage(data.seq, {
+        text: draft,
+        retainedAttachmentIds: retained.map(item => item.attachmentId),
+      })
+      if (failure !== null) {
+        setError(failure)
+        return
+      }
+      setEditing(false)
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
     }
-    setEditing(false)
   }
 
   if (editing) {
