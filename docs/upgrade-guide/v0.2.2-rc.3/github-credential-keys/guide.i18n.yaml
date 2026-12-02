@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.3/github-credential-keys/guide.md
+/:
+  en: a6069d816119fe8e
+  zh: 97871517318de76b
+/github-credential-record-keys:
+  en: 10855bfda29ad104
+  zh: 7c7763474399c04f
+/github-credential-record-keys/change:
+  en: f4af775e6dc3cadd
+  zh: e6ab15e5580ed4d4
+/github-credential-record-keys/migration:
+  en: dd08884c108a4fdb
+  zh: 6fd31520b0465830

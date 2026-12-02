@@ -316,6 +316,26 @@ describe('record mutation', () => {
     await expect(readFile(path, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('refuses to serialize an unaddressable plugin record without changing existing credentials', async () => {
+    const dir = await tempDir()
+    const path = join(dir, '.credentials.yaml')
+    const ctx = await boot({ path, watch: false })
+    const existing = { kind: 'grant' as const, payload: { refresh: 'retained' } }
+    await put(ctx, CODEX, existing)
+    const before = await readFile(path, 'utf8')
+    const seen = recordUpdates(ctx)
+
+    // Plugin JavaScript can bypass the key constructor; persistence must remain readable on restart.
+    const invalid = 'github-account/github.com' as CredentialKey
+    await expect(put(ctx, invalid, { kind: 'grant', payload: { access: 'rejected' } }))
+      .rejects.toThrow(/credential key segment/)
+    expect(await readFile(path, 'utf8')).toBe(before)
+    expect(await ctx.credentials.readRecord(invalid)).toBeUndefined()
+    expect(seen).toEqual([])
+    const restarted = await boot({ path, watch: false })
+    expect(await restarted.credentials.readRecord(CODEX)).toEqual(existing)
+  })
+
   it('refuses an api-key record this document could not read back', async () => {
     const dir = await tempDir()
     const path = join(dir, '.credentials.yaml')

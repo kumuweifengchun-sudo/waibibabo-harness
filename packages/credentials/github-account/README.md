@@ -27,6 +27,8 @@ Mount `@deepseek-ai/dsh-github-account` after a credentials provider. Device Flo
 
 Access tokens remain strictly inside the Host process and are injected into single `git clone`, `git push`, and `git tag` invocations via an ephemeral `GIT_ASKPASS` helper after validating that the target remote matches `config.host`.
 
+Grants use `github-account/host-<hex>` record keys, where `<hex>` is the normalized host's UTF-8 hexadecimal encoding. Dots, hyphens, and ports remain distinct, and every key satisfies the credentials store's identifier grammar. Existing hostname-based records require the [credential-key migration](../../../docs/upgrade-guide/v0.2.2-rc.3/github-credential-keys/guide.md) before startup.
+
 ## Model experience
 
 While signed out, this package adds no tools or system-prompt text. Once signed in, it registers ten tools (`github_list_repos`, `github_repo_status`, `github_clone_repo`, `github_push`, `github_create_release`, `github_list_workflows`, `github_dispatch_workflow`, `github_list_workflow_runs`, `github_get_workflow_run`, `github_download_artifact`) and appends a two-line capability note under `WORKING_DIRECTORY`.

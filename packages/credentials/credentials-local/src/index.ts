@@ -459,8 +459,10 @@ function renderRef(text: string | undefined, ref: CredentialRef, value: string |
  * @param key - the record to write.
  * @param record - the new record, or `undefined` to delete it.
  * @returns the text to persist.
+ * @throws TypeError when the record key cannot be read back from disk.
  */
 function renderRecord(text: string | undefined, key: CredentialKey, record: CredentialRecord | undefined): string {
+  parseCredentialKey(key)
   const document = mutableDocument(text)
   if (record === undefined) deleteSectionEntry(document, 'records', key)
   else document.setIn(['records', key], record)

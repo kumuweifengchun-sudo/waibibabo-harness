@@ -27,6 +27,8 @@ kind: "package-reference"
 
 访问令牌始终仅保留在宿主进程中，绝不下发到浏览器；执行 `git clone`、`git push` 与推送标签前会严格核对远端主机名与 `config.host` 一致，并通过一次性临时 `GIT_ASKPASS` 助手注入凭据并在结束后立即删除。
 
+授权记录使用 `github-account/host-<hex>` 作为键名，其中 `<hex>` 是规范化主机名的 UTF-8 十六进制编码。点号、连字符和端口保持区分，所有键名均符合凭据存储的标识符规则。已有直接使用主机名的记录需要在启动前完成[凭据键迁移](../../../docs/upgrade-guide/v0.2.2-rc.3/github-credential-keys/guide.zh.md)。
+
 ## 模型体验
 
 未登录 GitHub 时，本包不添加任何工具或系统提示词。登录成功后动态注册十个 GitHub 工具（`github_list_repos`、`github_repo_status`、`github_clone_repo`、`github_push`、`github_create_release`、`github_list_workflows`、`github_dispatch_workflow`、`github_list_workflow_runs`、`github_get_workflow_run`、`github_download_artifact`），并在 `WORKING_DIRECTORY` 之后追加简短能力说明与外部写操作防误重试提示。

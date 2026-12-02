@@ -4,8 +4,7 @@ import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { AuthorizationMethod } from '@deepseek-ai/dsh-authorization'
-import { brandString } from '@deepseek-ai/dsh-brand'
-import type { CredentialKey } from '@deepseek-ai/dsh-credentials'
+import { credentialKey, type CredentialKey } from '@deepseek-ai/dsh-credentials'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-tools'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -262,7 +261,7 @@ export class GitHubAccount extends TypertRemoteService {
   constructor(ctx: Context, config: Config, deps: GitHubAccountDeps = {}) {
     super(ctx, 'githubAccount')
     this.options = resolveConfig(config)
-    this.recordKey = brandString<CredentialKey>(`github-account/${this.options.host}`)
+    this.recordKey = credentialKey('github-account', `host-${Buffer.from(this.options.host, 'utf8').toString('hex')}`)
     this.api = new GitHubApiClient(this.options, deps.fetchImpl)
     this.git = new GitHubGitOperations(this.options, deps.gitRunner)
     this.extractZip = deps.extractZip ?? defaultExtractZip
