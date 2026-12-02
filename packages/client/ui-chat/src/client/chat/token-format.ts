@@ -1,17 +1,18 @@
+import { formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 
 /**
- * Compact token count: 517 / 12.2K / 517K / 1.2M.
+ * Compact token count: 517 / 3K / 12.2K / 517K / 1.2M / 1.5B.
  * @param value - non-negative token count.
  * @param t - Chat locale seat.
  * @returns locale-owned compact display string.
  */
 export function formatTokens(value: number, t: ChatViewSlotProps['t']): string {
-  const scaled = (candidate: number): string =>
-    candidate >= 100 ? String(Math.round(candidate)) : String(Math.round(candidate * 10) / 10)
-  if (value < 1_000) return String(value)
-  if (value < 1_000_000) return t('number.thousand', { value: scaled(value / 1_000) })
-  return t('number.million', { value: scaled(value / 1_000_000) })
+  return formatCompactNumber(value, {
+    thousand: scaled => t('number.thousand', { value: scaled }),
+    million: scaled => t('number.million', { value: scaled }),
+    billion: scaled => t('number.billion', { value: scaled }),
+  })
 }
 
 /**
@@ -21,12 +22,19 @@ export function formatTokens(value: number, t: ChatViewSlotProps['t']): string {
  * @returns an unrounded display string.
  */
 export function formatExactTokens(value: number, t: ChatViewSlotProps['t']): string {
-  const digits = String(value)
-  const groups: string[] = []
-  for (let end = digits.length; end > 0; end -= 3) {
-    groups.unshift(digits.slice(Math.max(0, end - 3), end))
-  }
-  return groups.join(t('number.groupSeparator'))
+  return formatGroupedNumber(value, t('number.groupSeparator'))
+}
+
+/**
+ * Exact token count tooltip text when the visible reading is abbreviated (`>= 1,000`).
+ * @param value - non-negative safe integer token count.
+ * @param t - Chat locale seat.
+ * @returns exact localized token count for a `title` attribute, or `undefined` when already exact.
+ */
+export function exactTokenTitle(value: number, t: ChatViewSlotProps['t']): string | undefined {
+  return value >= 1_000
+    ? t('message.turnUsage.count', { count: formatExactTokens(value, t) })
+    : undefined
 }
 
 /** Round a cache-read ratio to exact percentage units, with positive ties rounded up. */

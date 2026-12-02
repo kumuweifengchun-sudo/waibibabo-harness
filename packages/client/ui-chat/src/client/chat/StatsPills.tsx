@@ -16,7 +16,7 @@ import type { ChatViewSlotProps, PerformanceUsageInjected } from '../contract/sl
 import type { ChatSnapshot } from '../contract/snapshot.ts'
 import { formatTokensPerSecond } from './message-chrome.ts'
 import { assistantStepReading } from '../contract/turn-metrics.ts'
-import { formatCacheHitPercent, formatExactTokens, formatTokens } from './token-format.ts'
+import { exactTokenTitle, formatCacheHitPercent, formatTokens } from './token-format.ts'
 import { useStatDialog } from './stat-dialog.ts'
 import css from './StatsPills.module.css'
 import dialogCss from './stat-dialog.module.css'
@@ -140,8 +140,8 @@ interface PillContent {
   text: string
 }
 
-function exactCount(value: number, t: Translate): string {
-  return t('message.turnUsage.count', { count: formatExactTokens(value, t) })
+function compactCount(value: number, t: Translate): string {
+  return t('message.turnUsage.count', { count: formatTokens(value, t) })
 }
 
 /** One or two reading segments, visually joined by a separator glyph. */
@@ -198,9 +198,10 @@ function PlainPill({ stat, icon, label, text }: PillContent) {
  * state; useStatDialog closes it on Escape or an outside pointerdown or click,
  * so at most one dialog is open across the dock.
  */
-function DialogPill({ stat, icon, label, text, title, titleValue, children }: PillContent & {
+function DialogPill({ stat, icon, label, text, title, titleValue, titleValueTitle, children }: PillContent & {
   title: string
   titleValue?: string
+  titleValueTitle?: string | undefined
   children: ReactNode
 }) {
   const { open, setOpen, rootRef, panelRef, anchorName } = useStatDialog()
@@ -233,7 +234,7 @@ function DialogPill({ stat, icon, label, text, title, titleValue, children }: Pi
               {icon}
               {title}
             </span>
-            {titleValue !== undefined && <span className={dialogCss.titleValue}>{titleValue}</span>}
+            {titleValue !== undefined && <span className={dialogCss.titleValue} title={titleValueTitle}>{titleValue}</span>}
           </div>
           <div className={dialogCss.titleRule} aria-hidden />
           {children}
@@ -255,7 +256,7 @@ export const ActivityPill = memo(function ActivityPill({ useChat, useProjection,
   const icon = <IconGaugeOutlineRegular />
   if (mode === 'compact') return speed === null ? null : <PlainPill stat="activity" icon={icon} {...reading(speed, null)} />
   if (stats.steps === 0) return null
-  const counts = t('stats.counts', { turns: stats.turns, steps: stats.steps })
+  const counts = t('stats.counts', { turns: formatTokens(stats.turns, t), steps: formatTokens(stats.steps, t) })
   const content: PillContent = { stat: 'activity', icon, ...reading(counts, speed) }
   // A window without one timed figure has no dialog rows to show, so the pill
   // stays a plain reading instead of a button opening an empty dialog.
@@ -308,14 +309,15 @@ export const UsagePill = memo(function UsagePill({ useProjection, usePerformance
   }
   // Same aggregate as the Turn pill's totalTokens: every prompt-side billing bucket plus output.
   const total = billedInputTokens(usage) + usage.outputTokens
-  const totalText = t('message.turnUsage.count', { count: formatTokens(total, t) })
+  const totalText = compactCount(total, t)
   return (
     <DialogPill
       stat="usage"
       icon={icon}
       {...reading(totalText, cacheHitText)}
       title={t('stats.dialog.usageTitle')}
-      titleValue={exactCount(total, t)}
+      titleValue={totalText}
+      titleValueTitle={exactTokenTitle(total, t)}
     >
       {/* jscpd:ignore-start -- the session-total bucket rows deliberately mirror
           TurnUsagePanel's per-turn dl: same skin, different data contract (the
@@ -330,17 +332,17 @@ export const UsagePill = memo(function UsagePill({ useProjection, usePerformance
           </>
         )}
         <dt>{t('message.turnUsage.input')}</dt>
-        <dd>{exactCount(usage.uncachedInputTokens, t)}</dd>
+        <dd title={exactTokenTitle(usage.uncachedInputTokens, t)}>{compactCount(usage.uncachedInputTokens, t)}</dd>
         <dt>{t('message.turnUsage.cacheRead')}</dt>
-        <dd>{exactCount(usage.cacheReadTokens, t)}</dd>
+        <dd title={exactTokenTitle(usage.cacheReadTokens, t)}>{compactCount(usage.cacheReadTokens, t)}</dd>
         {usage.cacheWriteTokens !== 0 && (
           <>
             <dt>{t('message.turnUsage.cacheWrite')}</dt>
-            <dd>{exactCount(usage.cacheWriteTokens, t)}</dd>
+            <dd title={exactTokenTitle(usage.cacheWriteTokens, t)}>{compactCount(usage.cacheWriteTokens, t)}</dd>
           </>
         )}
         <dt>{t('message.turnUsage.output')}</dt>
-        <dd>{exactCount(usage.outputTokens, t)}</dd>
+        <dd title={exactTokenTitle(usage.outputTokens, t)}>{compactCount(usage.outputTokens, t)}</dd>
       </dl>
       {/* jscpd:ignore-end */}
     </DialogPill>

@@ -101,6 +101,11 @@ export function createElectronBuilderConfig(
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
   const update = unsigned || !product.managedUpdates ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  const platformChannel = env.DSH_DESKTOP_UPDATE_CHANNEL === 'nightly' ? 'nightly' : 'stable'
+  const platformOrigin = (env.WAIBIBABO_PLATFORM_ORIGIN || 'https://www.waibibabo.com').replace(/\/+$/, '')
+  const platformWindowsFeed = update === undefined && product.platformUpdates === true && !product.managedUpdates && packagesWindows
+    ? { provider: 'generic', url: `${platformOrigin}/api/v1/desktop/updates/${platformChannel}/win-x64`, channel: platformChannel }
+    : undefined
   if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
@@ -116,7 +121,7 @@ export function createElectronBuilderConfig(
       description: `${product.name} 桌面客户端`,
       author: { name: product.name },
       dshDesktopAppId: appId,
-      dshDesktopUpdateChannel: update?.channel ?? 'nightly',
+      dshDesktopUpdateChannel: update?.channel ?? (product.platformUpdates === true && !product.managedUpdates ? platformChannel : 'nightly'),
       ...(policy === undefined ? {} : { dshMandatoryUpdatePolicy: policy }),
       version: buildVersion,
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
@@ -276,6 +281,10 @@ export function createElectronBuilderConfig(
       differentialPackage: true,
     },
     detectUpdateChannel: false,
-    publish: update === undefined ? null : [{ provider: 'generic', url: update.publicUrl, channel: update.channel }],
+    publish: update !== undefined
+      ? [{ provider: 'generic', url: update.publicUrl, channel: update.channel }]
+      : platformWindowsFeed !== undefined
+        ? [platformWindowsFeed]
+        : null,
   }
 }

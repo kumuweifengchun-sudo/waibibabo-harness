@@ -45,4 +45,5 @@ export const ru = {
   'markdown.truncatedCharacters': '… обрезано до {total} символов',
   'number.thousand': '{value}K',
   'number.million': '{value}M',
+  'number.billion': '{value}B',
 } satisfies Record<keyof typeof en, string>

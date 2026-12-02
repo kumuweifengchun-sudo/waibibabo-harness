@@ -18,14 +18,23 @@ vi.mock('node:fs/promises', async importOriginal => ({
 }))
 
 describe('installer preparation preserves application dependencies', () => {
-  it.each(['win32', 'darwin'] as const)('omits upstream policy and feeds for the desktop product on %s', async (platform) => {
+  it.each(['win32', 'darwin'] as const)('omits upstream policy and configures platform feed only where supported on %s', async (platform) => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     const config = createElectronBuilderConfig({ DSH_DESKTOP_APP_ID: 'com.example.installer', DSH_DESKTOP_UNSIGNED: '1',
       DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://test.example.com',
     }, platform, 'x64')
     expect(config.extraMetadata).not.toHaveProperty('dshMandatoryUpdatePolicy')
-    expect(config.publish).toBeNull()
+    if (platform === 'win32') {
+      expect(config.extraMetadata).toMatchObject({ dshDesktopUpdateChannel: 'stable' })
+      expect(config.publish).toEqual([{
+        provider: 'generic',
+        url: 'https://www.waibibabo.com/api/v1/desktop/updates/stable/win-x64',
+        channel: 'stable',
+      }])
+    } else {
+      expect(config.publish).toBeNull()
+    }
   })
   it.each(['win32', 'darwin'] as const)('preserves installer metadata and dependency ownership on %s', async (platform) => {
     execute.mockClear()

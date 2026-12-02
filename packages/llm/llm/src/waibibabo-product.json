@@ -9,5 +9,7 @@
   "homeDirectory": ".waibibabo",
   "platformAccounts": true,
   "chineseOnly": true,
-  "managedUpdates": false
+  "managedUpdates": false,
+  "platformUpdates": true,
+  "updatePublicKey": "E4gHXIpNVOk2+vEAxug3IOrAtHH4wYug8olE+MZ2k0M="
 }

@@ -100,11 +100,17 @@ export interface AccountConnectionView {
   readonly selected: string | null
   readonly active: string | null
 }
+/** Device-local switches controlling whether WSS exposes image and video generation features. */
+export interface MediaFeaturesView {
+  readonly imageGenerationEnabled: boolean
+  readonly videoGenerationEnabled: boolean
+}
 /** Complete safe snapshot, including pending browser or two-factor sign-in. */
 export interface AccountView {
   readonly productName: string
   readonly platformOrigin: string
   readonly connection?: AccountConnectionView
+  readonly mediaFeatures?: MediaFeaturesView
   readonly status: 'signed-out' | 'signing-in' | 'two-factor' | 'signed-in'
   readonly authorizationUrl: string | null
   readonly profile: AccountProfile | null
@@ -199,3 +205,9 @@ export interface UsagePage {
 }
 /** Query failure stays in the usage surface and never becomes an empty successful result. */
 export type UsageResult = { readonly ok: true; readonly data: UsagePage } | { readonly ok: false; readonly error: AccountFailure }
+/** Short-lived scoped session handed only to the Electron main process for authenticated updates. */
+export interface DesktopUpdateAuthSession {
+  readonly origin: string
+  readonly token: string
+  readonly expiresAt: string
+}

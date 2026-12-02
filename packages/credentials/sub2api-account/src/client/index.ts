@@ -10,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings-models/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-file-actions/client'
+import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import { IconClockOutlineMedium, IconLayersOutlineMedium, IconListPenOutlineMedium, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import remote from '@deepseek-ai/dsh-sub2api-account/remote'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
@@ -23,6 +24,8 @@ import { createPlatformClient } from './platform-client.ts'
 import { ModelSection } from './ModelSection.tsx'
 import { ImagePanel, ImagePanelIcon } from './ImagePanel.tsx'
 import { VideoPanel, VideoPanelIcon } from './VideoPanel.tsx'
+import { GenerateImageToolView, GenerateVideoToolView, type MediaToolInjected } from './MediaToolViews.tsx'
+import { MediaFeaturesCard } from './MediaFeaturesCard.tsx'
 import { BillingSection } from './BillingSection.tsx'
 import { InvoiceSection } from './InvoiceSection.tsx'
 export type { AccountInjected } from './AccountSection.tsx'
@@ -60,6 +63,31 @@ export function apply(ctx: Context): void {
         for (const listener of usageListeners) listener()
       }
       let disposed = false
+      let disposeImageSidebar: (() => void) | undefined
+      let disposeVideoSidebar: (() => void) | undefined
+      const syncMediaSidebar = (view: AccountView | undefined) => {
+        if (disposed) return
+        const imageEnabled = view?.mediaFeatures?.imageGenerationEnabled !== false
+        const videoEnabled = view?.mediaFeatures?.videoGenerationEnabled !== false
+        if (imageEnabled && disposeImageSidebar === undefined) {
+          disposeImageSidebar = scope.slots.inject('sidebar.panellist', () => scope.slots.register({
+            name: 'sidebar.panellist', id: 'sub2api-images', order: 5,
+            label: () => t('imageTitle'), locale: 'sub2api.account',
+          }, ImagePanelIcon))
+        } else if (!imageEnabled && disposeImageSidebar !== undefined) {
+          disposeImageSidebar()
+          disposeImageSidebar = undefined
+        }
+        if (videoEnabled && disposeVideoSidebar === undefined) {
+          disposeVideoSidebar = scope.slots.inject('sidebar.panellist', () => scope.slots.register({
+            name: 'sidebar.panellist', id: 'sub2api-videos', order: 6,
+            label: () => t('videoTitle'), locale: 'sub2api.account',
+          }, VideoPanelIcon))
+        } else if (!videoEnabled && disposeVideoSidebar !== undefined) {
+          disposeVideoSidebar()
+          disposeVideoSidebar = undefined
+        }
+      }
       const publish = (patch: Partial<ClientAccountState>) => {
         if (disposed) return
         const snapshot = source.getSnapshot()
@@ -76,6 +104,7 @@ export function apply(ctx: Context): void {
         if (next.view?.status === 'signed-in') next.loginVisible = false
         else if (next.view?.status === 'signed-out' && snapshot.view?.status === 'signed-in') next.loginVisible = true
         source.set(next)
+        syncMediaSidebar(next.view)
         if (browserReturned) {
           const desktop = (globalThis as { dshDesktop?: { activate?: () => Promise<void> } }).dshDesktop
           void desktop?.activate?.().catch(() => { scope.logger.warn('sub2api-account: native window activation failed') })
@@ -117,6 +146,7 @@ export function apply(ctx: Context): void {
         signOut: async () => { await run(() => account.signOut()); publish({ loginVisible: true }) },
         refresh: async () => { await run(() => account.refresh()) },
         setAccountOrigin: async (origin) => { await run(() => account.setAccountOrigin(origin)) },
+        setMediaFeatures: async (features) => { await run(() => account.setMediaFeatures(features)) },
         selectGroup: async (group) => { await run(() => account.selectGroup(group)) },
         setGroupVisibility: async (group, visible) => { await run(() => account.setGroupVisibility(group, visible)) },
         showLogin: (visible) => { publish({ loginVisible: visible }) },
@@ -193,15 +223,27 @@ export function apply(ctx: Context): void {
       scope.slots.inject('settings.section.icon', () =>
         scope.slots.register({ name: 'settings.section.icon', id: 'sub2api-invoices' }, IconListPenOutlineMedium))
       scope.slots.inject('main', () => scope.slots.register({ name: 'main', key: 'sub2api-images', locale: 'sub2api.account', inject: () => native }, ImagePanel))
-      scope.slots.inject('sidebar.panellist', () => scope.slots.register({ name: 'sidebar.panellist', id: 'sub2api-images', order: 5,
-        label: () => t('imageTitle'), locale: 'sub2api.account' }, ImagePanelIcon))
       scope.slots.inject('main', () => scope.slots.register({ name: 'main', key: 'sub2api-videos', locale: 'sub2api.account', inject: () => native }, VideoPanel))
-      scope.slots.inject('sidebar.panellist', () => scope.slots.register({ name: 'sidebar.panellist', id: 'sub2api-videos', order: 6,
-        label: () => t('videoTitle'), locale: 'sub2api.account' }, VideoPanelIcon))
+      syncMediaSidebar(source.getSnapshot().view)
+      scope.slots.inject('settings.general.item', () => scope.slots.register({
+        name: 'settings.general.item', id: 'sub2api-media-features', order: 20,
+        locale: 'sub2api.account', inject: () => ({ hooks: operations.hooks, setMediaFeatures: operations.setMediaFeatures }),
+      }, MediaFeaturesCard))
+      const mediaToolInject = (): MediaToolInjected => ({
+        downloadMedia: async (url, name, mediaType) => {
+          await scope.fileActions.save({ url, name, ...(mediaType ? { mediaType } : {}) }, 'download')
+        },
+      })
+      scope.slots.inject('tool.call.toolview', function* () {
+        yield scope.slots.register({ name: 'tool.call.toolview', key: 'generate_image', locale: 'sub2api.account', inject: mediaToolInject }, GenerateImageToolView)
+        yield scope.slots.register({ name: 'tool.call.toolview', key: 'generate_video', locale: 'sub2api.account', inject: mediaToolInject }, GenerateVideoToolView)
+      })
       scope.slots.inject('settings.launcher', () => scope.slots.register({ name: 'settings.launcher', locale: 'sub2api.account', inject: () => operations }, AccountLauncher))
       scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'sub2api-account.sign-in', locale: 'sub2api.account', inject: () => operations }, AccountGate))
       scope.slots.inject('shell.overlay', () => scope.slots.register({ name: 'shell.overlay', id: 'sub2api-account.usage', locale: 'sub2api.account', inject: () => operations }, UsageOverlay))
       scope.effect(() => () => {
+        disposeImageSidebar?.(); disposeImageSidebar = undefined
+        disposeVideoSidebar?.(); disposeVideoSidebar = undefined
         platform.dispose(); disposed = true; usageRequest?.abort(); usageListeners.clear(); source.set(initial)
       }, 'sub2api-account: client state lifetime')
     })

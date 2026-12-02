@@ -119,14 +119,31 @@ describe('SessionMediaReferences /api/file', () => {
     expect(await responseBytes(response)).toEqual(PNG_BYTES)
   })
 
-  it.each(['mp4', 'mp3', 'bin'])('applies the attachment byte cap to .%s files', async (extension) => {
+  it.each(['mp4', 'mp3', 'bin'])('applies the attachment byte cap to whole-file GET on .%s files', async (extension) => {
     const route = await mount(PNG_BYTES.length)
     const path = join(root, `file.${extension}`)
     await writeFile(path, PNG_BYTES)
     expect(await responseBytes(await route.call(path))).toEqual(PNG_BYTES)
     await appendFile(path, new Uint8Array(1))
     expect((await route.call(path)).status).toBe(413)
-    expect((await route.call(path, { method: 'HEAD' })).status).toBe(413)
+    const head = await route.call(path, { method: 'HEAD' })
+    expect(head.status).toBe(extension === 'bin' ? 413 : 200)
+  })
+
+  it('streams audio/video Range chunks even when the file exceeds maxImageBytes', async () => {
+    const route = await mount(PNG_BYTES.length)
+    const path = join(root, 'large.mp4')
+    const large = new Uint8Array([...PNG_BYTES, 99, 100, 101])
+    await writeFile(path, large)
+    const first = await route.call(path, { headers: { range: 'bytes=0-3' } })
+    expect(first.status).toBe(206)
+    expect(first.headers.get('accept-ranges')).toBe('bytes')
+    expect(first.headers.get('content-range')).toBe(`bytes 0-3/${large.length}`)
+    expect(await responseBytes(first)).toEqual(large.slice(0, 4))
+    const openEnded = await route.call(path, { headers: { range: 'bytes=10-' } })
+    expect(openEnded.status).toBe(206)
+    expect(openEnded.headers.get('content-range')).toBe(`bytes 10-${large.length - 1}/${large.length}`)
+    expect(await responseBytes(openEnded)).toEqual(large.slice(10))
   })
 
   it('redirects uncached to the current version and serves versioned URLs as immutable', async () => {
@@ -152,14 +169,30 @@ describe('SessionMediaReferences /api/file', () => {
     expect((await responseBytes(await route.raw(next.href))).at(-1)).toBe(9)
   })
 
-  it('ignores Range headers and returns complete bodies without advertising ranges', async () => {
+  it('serves single byte Range requests as 206, rejects unsatisfiable ranges with 416, and ignores malformed ranges', async () => {
     const route = await mount()
     const path = join(root, 'clip.mp4')
     await writeFile(path, PNG_BYTES)
-    for (const range of ['bytes=0-3', 'bytes=-4', 'bytes=999-', 'bytes=abc', 'items=0-0', 'bytes=0-1,3-4']) {
+    const partial = await route.call(path, { headers: { range: 'bytes=0-3' } })
+    expect(partial.status).toBe(206)
+    expect(partial.headers.get('accept-ranges')).toBe('bytes')
+    expect(partial.headers.get('content-range')).toBe(`bytes 0-3/${PNG_BYTES.length}`)
+    expect(partial.headers.get('content-length')).toBe('4')
+    expect(await responseBytes(partial)).toEqual(PNG_BYTES.slice(0, 4))
+
+    const suffix = await route.call(path, { headers: { range: 'bytes=-4' } })
+    expect(suffix.status).toBe(206)
+    expect(suffix.headers.get('content-range')).toBe(`bytes ${PNG_BYTES.length - 4}-${PNG_BYTES.length - 1}/${PNG_BYTES.length}`)
+    expect(await responseBytes(suffix)).toEqual(PNG_BYTES.slice(-4))
+
+    const oob = await route.call(path, { headers: { range: 'bytes=999-' } })
+    expect(oob.status).toBe(416)
+    expect(oob.headers.get('content-range')).toBe(`bytes */${PNG_BYTES.length}`)
+
+    for (const range of ['bytes=abc', 'items=0-0', 'bytes=0-1,3-4']) {
       const response = await route.call(path, { headers: { range } })
       expect(response.status).toBe(200)
-      expect(response.headers.get('accept-ranges')).toBeNull()
+      expect(response.headers.get('accept-ranges')).toBe('bytes')
       expect(response.headers.get('content-range')).toBeNull()
       expect(await responseBytes(response)).toEqual(PNG_BYTES)
     }

@@ -1,7 +1,7 @@
 /** Platform groups, model protocols, capacities, Responses transports and inference routes in Models settings. */
 import { useEffect, useState } from 'react'
 import {
-  Button, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, Input, Pill, Switch,
+  Button, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, Input, Pill, Switch, formatCompactNumber,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-models/client'
 import type { AccountView, ModelLimitSource, ModelLimits, ModelProtocol, ModelProtocolChoice } from '../types.ts'
@@ -201,7 +201,7 @@ export function ModelSection(props: PlatformProps) {
           <span className={[css.groupName, isHidden && css.groupNameHidden].filter(Boolean).join(' ')}>{group.name}</span>
           <span className={css.metaTag}>{t(tagKey)}</span>
           {group.modelCount !== undefined && <span className={css.groupMeta}>
-            {t('groupModelCount', { count: group.modelCount })}
+            {t('groupModelCount', { count: formatCompactNumber(group.modelCount) })}
           </span>}
           <span className={cardOverride !== undefined ? css.metaTag : css.groupMeta}>
             {cardOverride !== undefined

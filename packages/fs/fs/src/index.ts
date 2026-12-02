@@ -13,6 +13,7 @@ import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandb
 import type { PatchHunk } from '@deepseek-ai/dsh-fs-patch'
 import { FsError } from './types.ts'
 import type {
+  FsBinaryWriteOutcome,
   FsDeleteOutcome,
   FsMoveOutcome,
   FsDirEntry,
@@ -35,6 +36,7 @@ export {
   FsVersion,
 } from './types.ts'
 export type {
+  FsBinaryWriteOutcome,
   FsDeleteOutcome,
   FsMoveOutcome,
   FsMoveSourceFailure,
@@ -287,6 +289,33 @@ export abstract class FileSystem extends Service {
     signal?: AbortSignal,
     sandboxPolicy?: SandboxExecutionPolicy,
   ): Promise<FsWriteOutcome>
+
+  /**
+   * Atomically create or replace raw bytes without UTF-8 decoding. `expected`
+   * guards intent and staleness; omission allows unconditional overwrite.
+   * @param target - the resolved target to write.
+   * @param content - raw bytes to publish.
+   * @param expected - the write intent guarding the write; omit for unconditional.
+   * @param signal - aborts before atomic publication takes effect.
+   * @param sandboxPolicy - the per-call mode and workspace root this write runs
+   *   under; a sandboxing backend fences the write by it, the bare backend
+   *   ignores it. Omit to leave the backend its own default.
+   * @returns the operation, resulting version, and written byte count.
+   */
+  writeBytes(
+    target: FsTarget,
+    content: Uint8Array,
+    expected?: FsWriteIntent,
+    signal?: AbortSignal,
+    sandboxPolicy?: SandboxExecutionPolicy,
+  ): Promise<FsBinaryWriteOutcome> {
+    void target
+    void content
+    void expected
+    void sandboxPolicy
+    if (signal?.aborted) return Promise.reject(new FsError('write aborted', 'FS_ABORTED'))
+    return Promise.reject(new FsError('Binary file writes are not supported by this provider.', 'FS_IO_ERROR'))
+  }
 
   /**
    * Atomically edit literal text. When supplied, the version guard is checked

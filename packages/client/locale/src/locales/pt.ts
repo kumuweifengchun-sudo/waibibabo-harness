@@ -45,4 +45,5 @@ export const pt = {
   'markdown.truncatedCharacters': '… truncado em {total} caracteres',
   'number.thousand': '{value}K',
   'number.million': '{value}M',
+  'number.billion': '{value}B',
 } satisfies Record<keyof typeof en, string>

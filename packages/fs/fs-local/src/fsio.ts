@@ -604,7 +604,7 @@ function writeIoError(path: string, error: unknown): unknown {
  */
 export async function writeFileAtomic(
   absolutePath: string,
-  content: string,
+  content: string | Uint8Array,
   mode: number | undefined,
   signal: AbortSignal | undefined,
   internals: FsIoInternals = {},
@@ -641,7 +641,12 @@ export async function writeFileAtomic(
     if (platform === 'win32' && existingDestination) {
       await copyFileDacl(absolutePath, tempPath)
     }
-    await handle.writeFile(content, { encoding: 'utf8', ...signal ? { signal } : {} })
+    await handle.writeFile(
+      content,
+      typeof content === 'string'
+        ? { encoding: 'utf8', ...signal ? { signal } : {} }
+        : signal ? { signal } : undefined,
+    )
     await handle.sync()
     await internals.inspectTemp?.({ stagingDir, tempPath })
     if (mode !== undefined) await handle.chmod(mode)

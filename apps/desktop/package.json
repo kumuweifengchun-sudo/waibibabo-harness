@@ -45,7 +45,9 @@
     "upload:latest:mac:arm64": "tsx scripts/upload-target.ts mac-arm64 --latest",
     "upload:latest:mac:x64": "tsx scripts/upload-target.ts mac-x64 --latest",
     "upload:latest:win:x64": "tsx scripts/upload-target.ts win-x64 --latest",
-    "purge:latest": "tsx scripts/upload-target.ts --latest --purge-only"
+    "purge:latest": "tsx scripts/upload-target.ts --latest --purge-only",
+    "updates:keygen": "node scripts/generate-update-signing-key.mjs",
+    "updates:publish": "node scripts/publish-desktop-release.mjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.9",

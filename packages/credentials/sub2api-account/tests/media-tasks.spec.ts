@@ -81,3 +81,16 @@ it('keeps disabled async submission separate from the synchronous billing endpoi
   expect(await f.context.sub2apiMedia.submit(video)).toMatchObject({ ok: false, error: 'unavailable' })
   expect(f.requests.some(req => req.path === '/v1/images/generations' || req.path === '/v2/video_generation')).toBe(false)
 })
+
+it('defaults image and video features to enabled and persists toggles across reloads', async () => {
+  const f = await accountFixture({ groups: [{ id: 3, name: 'Images', platform: 'openai', allow_image_generation: true }] })
+  expect((await f.account.getState()).mediaFeatures).toEqual({ imageGenerationEnabled: true, videoGenerationEnabled: true })
+
+  const updated = await f.account.setMediaFeatures({ imageGenerationEnabled: false, videoGenerationEnabled: true })
+  expect(updated.mediaFeatures).toEqual({ imageGenerationEnabled: false, videoGenerationEnabled: true })
+
+  const entry = [...f.context.loader.entries()].find(value => value.options.id === 'account')!
+  await entry.update({ disabled: true })
+  await entry.update({ disabled: false })
+  expect((await f.context.sub2apiAccount.getState()).mediaFeatures).toEqual({ imageGenerationEnabled: false, videoGenerationEnabled: true })
+})

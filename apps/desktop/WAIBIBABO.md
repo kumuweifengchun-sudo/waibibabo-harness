@@ -21,7 +21,7 @@ Waibibabo Harnesss（简称 WSS）使用歪比巴卜平台账号执行本机任�
 
 侧栏“生图”选择生图分组和平台模型，也可自行填写模型名；尺寸支持比例预设及自定义宽高。可上传参考图并预览、移除，结合提示词生成图片。结果缩略图点击可放大，下载显示进行中和实际保存结果。在平台账号页点击“充值或购买套餐”，输入充值金额或选择订阅套餐并创建订单。在自动打开的订单详情弹窗中扫码或前往支付，付款后点击“我已付款，刷新状态”核对到账结果。关闭弹窗后，可从订单记录重新打开。“发票申请”可计算费用、提交两类付款截图、修改待开具申请、查看进度和下载发票。具体限制与错误处理见[账号包说明](../../packages/credentials/sub2api-account/README.md#use-this-package)。
 
-侧栏“视频生成”支持 MiniMax H3 系列，可按分组选择模型、分辨率和首尾帧。OpenAI 和 Grok 生图可选择后台生成。重新打开对应面板即可查询原任务、预览和下载结果，费用见“使用日志”。[账号包说明](../../packages/credentials/sub2api-account/README.md)包含模型目录、推理档位与后台任务的配置要求。
+侧栏“视频生成”支持 MiniMax H3 系列，可按分组选择模型、分辨率和首尾帧。OpenAI 和 Grok 生图可选择后台生成。重新打开对应面板即可查询原任务、预览和下载结果，费用见“使用日志”。对话中也支持由模型直接调用生图和 MiniMax H3 视频生成工具，自动保存到当前工作区（默认 `generated/`）并在对话卡片中预览图片或直接播放视频；可在“通用设置 → 媒体生成功能”中分别开启或关闭生图与视频生成（默认均开启）。[账号包说明](../../packages/credentials/sub2api-account/README.md)包含模型目录、推理档位与后台任务的配置要求。
 
 ## 多文件夹工作区
 
@@ -33,7 +33,7 @@ Waibibabo Harnesss（简称 WSS）使用歪比巴卜平台账号执行本机任�
 
 配套 Sub2API 必须先部署桌面 OAuth 接口、授权确认页、设备授权管理页及数据库迁移，并将前端地址配置为平台 HTTPS 源站。部署细节见 Sub2API 项目的 `docs/waibibabo-desktop.md`。[账号包说明](../../packages/credentials/sub2api-account/README.md) 描述凭据存储、短期密钥和撤销限制。
 
-多线路、免密钥分组目录、充值订阅和发票需要同步更新 Sub2API 的桌面用户路由；设备 IP、批量授权管理与托管密钥自动回收还需要 `256_desktop_device_activity.sql` 和 `267_desktop_managed_api_keys.sql`；旧授权在下次客户端连接后获得 IP 记录，存量过期桌面密钥在迁移后自动软删除。生图需要平台对应分组启用生图权限，并可访问 `/v1/images/generations`；参考图生成还需模型与线路支持 `/v1/images/edits`。
+多线路、免密钥分组目录、充值订阅和发票需要同步更新 Sub2API 的桌面用户路由；设备 IP、批量授权管理与托管密钥自动回收还需要 `256_desktop_device_activity.sql` 和 `267_desktop_managed_api_keys.sql`；旧授权在下次客户端连接后获得 IP 记录，存量过期桌面密钥在迁移后自动软删除。客户端自动更新与登录下载需要迁移 `270_desktop_releases.sql`，并在管理后台“客户端版本发布 → 存储与防刷流配置”中启用私有存储桶（如 Cloudflare R2，Region 固定填 `auto`）和 Ed25519 公钥。生图需要平台对应分组启用生图权限，并可访问 `/v1/images/generations`；参考图生成还需模型与线路支持 `/v1/images/edits`。
 
 ## 产品配置
 
@@ -43,7 +43,37 @@ Waibibabo Harnesss（简称 WSS）使用歪比巴卜平台账号执行本机任�
 
 用户提供的原始图标保存在[产品图标](../../packages/bundle/waibibabo/src/client/assets/icon.png)。安装器、卸载器和应用图标使用此图；侧栏、会话首页、登录弹窗和平台账号页使用同目录下的 `colorful.png`，白色原始素材保存在 `white.png`。构建时从原图和产品名称生成浅色、深色及高分辨率安装图片。替换原图后，在 `apps/desktop` 运行 `pnpm run render:tray-icon` 更新 Windows 托盘资源。
 
-`WAIBIBABO_PLATFORM_ORIGIN` 可指定其他平台源站；数字回环 HTTP 开发环境还需设置 `WAIBIBABO_ALLOW_LOOPBACK_HTTP=1`。桌面配置自动加载[歪比巴卜组合包](../../packages/bundle/waibibabo/README.md)，禁用上游账号入口和产品遥测。此发行版未配置自动更新源和强制更新服务。
+`WAIBIBABO_PLATFORM_ORIGIN` 可指定其他平台源站；数字回环 HTTP 开发环境还需设置 `WAIBIBABO_ALLOW_LOOPBACK_HTTP=1`。桌面配置自动加载[歪比巴卜组合包](../../packages/bundle/waibibabo/README.md)，禁用上游账号入口、上游强更策略和产品遥测。此发行版通过 `platformUpdates: true` 启用平台登录后自动更新，默认渠道为正式版（`stable`），清单通过内置的 `updatePublicKey`（Ed25519 公钥）验签；Windows 支持 `electron-updater` 增量自动覆盖更新，未签名 macOS 通过校验后的 DMG 下载并自动打开引导覆盖安装。
+
+## 打包与自动更新发布
+
+发版前在 [waibibabo-product.json](../../packages/llm/llm/src/waibibabo-product.json) 更新 `version`（例如从 `0.1.3` 升至 `0.1.4`），不要提交本地私钥文件 `apps/desktop/.desktop-build/update-signing-private.pem`。若需首次生成或轮换 Ed25519 密钥对，运行 `node apps/desktop/scripts/generate-update-signing-key.mjs --apply`，再将终端输出的 Base64 公钥同步填入 Sub2API 后台。
+
+本机 PowerShell 若未将 Node 24 与 pnpm 加入全局 PATH，打包前使用内置运行时注入临时 `pnpm.cmd` 垫片再执行 Windows x64 未签名打包：
+
+```powershell
+$shim = Join-Path $env:TEMP "dsh-pnpm-shim"
+New-Item -ItemType Directory -Force -Path $shim | Out-Null
+$nodeExe = Join-Path $env:USERPROFILE ".waibibabo\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe"
+$pnpmMjs = Join-Path $env:USERPROFILE ".waibibabo\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs"
+Set-Content -Path (Join-Path $shim "pnpm.cmd") -Value "@echo off`r`n`"$nodeExe`" `"$pnpmMjs`" %*" -Encoding Ascii
+$env:PATH = "$shim;$(Split-Path $nodeExe);" + $env:PATH
+pnpm run package:desktop:win:x64:unsigned
+```
+
+Windows 打包产物位于 `apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/`，包含 `.exe`、`.exe.blockmap` 与 `stable.yml`。打包完成后使用一键脚本 [publish-release.ps1](scripts/publish-release.ps1)（底层调用 [publish-desktop-release.mjs](scripts/publish-desktop-release.mjs)）自动计算 SHA-256/SHA-512、用本地 Ed25519 私钥签名、按固定 `Content-Length` 流式直传私有 R2 桶并在 Sub2API 发布上线（默认目标 `win-x64`、渠道 `stable`、接口 `https://api.waibibabo.com`）：
+
+```powershell
+.\apps\desktop\scripts\publish-release.ps1 -Token "<Sub2API管理员Token>" -Notes "本次更新说明"
+```
+
+若仅存草稿待后台核对，追加 `-Draft`；发布 macOS（由 GitHub Actions `.github/workflows/macos-package-hosted.yml` 产出的未签名 DMG）时指定架构和本地目录即可：
+
+```powershell
+.\apps\desktop\scripts\publish-release.ps1 -Token "<Sub2API管理员Token>" -Target mac-arm64 -ArtifactsDir "<DMG所在目录>" -Notes "本次更新说明"
+```
+
+直传 R2 如遇国内网络波动，可先在当前终端设置 `$env:HTTPS_PROXY="http://127.0.0.1:<代理端口>"` 再运行上传脚本。
 
 ## 构建与验收
 

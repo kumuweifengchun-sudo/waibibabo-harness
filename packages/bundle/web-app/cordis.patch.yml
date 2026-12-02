@@ -135,6 +135,16 @@
     - id: schedule
       name: '@deepseek-ai/dsh-schedule'
 
+    # GitHub OAuth Device Flow / PAT account, repository browser, authenticated
+    # Git push/clone, release publishing, and dynamic chat tools.
+    - id: github-account
+      name: '@deepseek-ai/dsh-github-account'
+      inject: [credentials]
+      config:
+        host: github.com
+        apiBaseUrl: https://api.github.com
+        oauthClientId: !!js process.env.DSH_GITHUB_CLIENT_ID || 'Ov23liUHz74sDO6YA2XV'
+
     # Configuration-surface reads and writes over Typert Remote. Each method
     # reports an actionable error when its settings-domain provider is absent.
     - id: ui-settings-account
@@ -439,6 +449,10 @@
     # service mounted above.
     - id: ui-schedule
       name: '@deepseek-ai/dsh-client-ui-schedule'
+
+    # GitHub account settings, sidebar repository/push/release panel, and tool views.
+    - id: ui-github
+      name: '@deepseek-ai/dsh-client-ui-github'
 
     # Goal surface: GoalBar in the input dock over the goal session projection.
     - id: ui-goal

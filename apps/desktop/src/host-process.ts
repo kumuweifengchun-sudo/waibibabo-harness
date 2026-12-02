@@ -26,7 +26,16 @@ interface PlatformSessionEvent {
   readonly session: PlatformSession | null
 }
 
+/** Short-lived scoped update session received from the Host; never forwarded to renderers. */
+export interface DesktopHostUpdateAuthSession {
+  readonly origin: string
+  readonly token: string
+  readonly expiresAt: string
+}
+
 type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
+  readonly type: 'platform-account-signed-in'
+} | {
   readonly type: 'starting'
   readonly runId: PluginOperationRunId
 } | { readonly type: 'shutdown-complete' } | {
@@ -44,6 +53,11 @@ type DesktopHostEvent = ReadyEvent | FatalEvent | PlatformSessionEvent | {
   readonly requestId: number
   readonly activeTasks: boolean
   readonly scheduledTasks: boolean
+  readonly error?: string
+} | {
+  readonly type: 'update-auth-session'
+  readonly requestId: number
+  readonly session: DesktopHostUpdateAuthSession | null
   readonly error?: string
 }
 
@@ -114,6 +128,21 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
         && (resource === null || (typeof resource === 'object' && 'path' in resource && typeof resource.path === 'string'
           && 'sha256' in resource && typeof resource.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(resource.sha256)
           && 'size' in resource && typeof resource.size === 'number' && Number.isSafeInteger(resource.size) && resource.size >= 0))
+    }
+    case 'platform-account-signed-in':
+      return true
+    case 'update-auth-session': {
+      const session = candidate.session
+      if (!Number.isSafeInteger(candidate.requestId) || (candidate.error !== undefined && typeof candidate.error !== 'string')) return false
+      if (session === null) return true
+      if (typeof session !== 'object' || !('origin' in session) || !('token' in session) || !('expiresAt' in session)
+        || typeof session.origin !== 'string' || typeof session.token !== 'string' || typeof session.expiresAt !== 'string'
+        || session.token.length === 0) return false
+      try {
+        const url = new URL(session.origin)
+        return url.origin === session.origin && !url.username && !url.password
+          && (url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
+      } catch { return false }
     }
     case 'quit-inspection':
       return Number.isSafeInteger(candidate.requestId) && typeof candidate.activeTasks === 'boolean'
@@ -215,6 +244,7 @@ export class DesktopHostProcess {
 
     private readonly onPlatformSession?: (session: PlatformSession | null) => void,
     private readonly onPluginOperation?: (record: PluginOperationRecord) => void,
+    private readonly onPlatformAccountSignedIn?: () => void,
   ) {}
 
   /**
@@ -278,6 +308,7 @@ export class DesktopHostProcess {
         })
       }
       else if (message.type === 'platform-session') this.onPlatformSession?.(message.session)
+      else if (message.type === 'platform-account-signed-in') this.onPlatformAccountSignedIn?.()
       else if (message.type === 'shutdown-complete') {
         if (this.stopping) this.shutdownCompleted = true
         else this.fail(new Error('dsh desktop host acknowledged an unrequested shutdown'))
@@ -337,9 +368,20 @@ export class DesktopHostProcess {
     return response.resource
   }
 
+  /**
+   * Request a short-lived update-only session from the Host's signed-in platform account.
+   * @param signal - Optional cancellation signal.
+   * @returns Active platform origin and scoped update token, or null when signed out.
+   */
+  async requestUpdateAuthSession(signal?: AbortSignal): Promise<DesktopHostUpdateAuthSession | null> {
+    const response = await this.control({ type: 'update-auth-session' }, 10_000, 'desktop update: auth session request timed out', 'desktop update', signal)
+    if (response.type !== 'update-auth-session') throw new Error('desktop update: Host answered with a different control response')
+    return response.session
+  }
+
   private async control(
     request: { readonly type: 'update-tasks'; readonly action: 'inspect' | 'lock' | 'unlock' } | { readonly type: 'quit-inspection' }
-      | { readonly type: 'file-drag-resource'; readonly address: string },
+      | { readonly type: 'file-drag-resource'; readonly address: string } | { readonly type: 'update-auth-session' },
     deadlineMs: number, deadlineMessage: string, operation: string, signal?: AbortSignal,
   ): Promise<DesktopHostControlResponse> {
     const child = this.child

@@ -47,6 +47,7 @@ function fixture(plans: CheckoutView['plans'] = [], generatedImages?: PlatformPr
     setProtocol: vi.fn(async () => {}), setTransport: vi.fn(async () => {}),
     setGroupLimitOverride: vi.fn(async () => {}),
     setModelLimitOverride: vi.fn(async () => {}), setModelLimits: vi.fn(async () => {}),
+    setMediaFeatures: vi.fn(async () => {}),
     showLogin: vi.fn(), showUsage: vi.fn(), loadUsage: vi.fn(async () => {}) }
   const remote = {
     getGateways: vi.fn<PlatformRemote['getGateways']>(async () => ({ ok: true, value: { ok: true, data: gateways } })),

@@ -49,6 +49,9 @@
     },
     {
       "path": "../../packages/util/brand"
+    },
+    {
+      "path": "../../packages/credentials/sub2api-account/tsconfig.host.json"
     }
   ]
 }

@@ -40,7 +40,9 @@ import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLoc
 import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
 import { desktopUpdateChannel } from './update-channel.ts'
-import { DesktopUpdateCoordinator } from './update-coordinator.ts'
+import { DesktopUpdateCoordinator, type PlatformUpdateSource } from './update-coordinator.ts'
+import { MacOSUnsignedPlatformUpdater } from './updates/macos-unsigned-updater.ts'
+import type { DesktopHostUpdateAuthSession } from './host-process.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
@@ -535,6 +537,7 @@ async function main(): Promise<void> {
   const platformView = new DesktopPlatformView(join(app.getAppPath(), 'lib', 'preload-platform-account.cjs'),
     () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' ? 'win32' : 'darwin',
     owner => isMandatory() || updateOverlays.input(owner).blocked)
+  const triggerPlatformSignedInCheck: (() => void) | undefined = undefined
   const backend = new DesktopBackendController((onFailure) => {
     const hostInspectPort = developmentHostInspectPort(development)
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject,
@@ -545,7 +548,7 @@ async function main(): Promise<void> {
           segmentBytes: 256 * 1024, recordBytes: 4096, queuedBytes: 64 * 1024,
         })
         operationJournal.enqueue(JSON.stringify(record))
-      })
+      }, () => { triggerPlatformSignedInCheck?.() })
     return {
       start: async () => {
         const ready = await host.start()
@@ -617,6 +620,7 @@ async function main(): Promise<void> {
       updateTasks: (action: 'inspect' | 'lock' | 'unlock') => host.updateTasks(action),
       inspectQuit: () => host.inspectQuit(),
       resolveDragResource: (address: string, signal?: AbortSignal) => host.resolveDragResource(address, signal),
+      requestUpdateAuthSession: (signal?: AbortSignal) => host.requestUpdateAuthSession(signal),
     }
   }, (state) => {
     if (state.phase === 'error') reportFatal(state.failure, 'host')
@@ -705,16 +709,76 @@ async function main(): Promise<void> {
   }
 
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
-  const packagedChannel = desktopUpdateChannel(manifest)
+  const defaultChannel = desktopProduct.platformUpdates === true && !desktopProduct.managedUpdates ? 'stable' : 'nightly'
+  const packagedChannel = desktopUpdateChannel(manifest, defaultChannel)
   const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), packagedChannel)
   const initialChannel = await channelSettings.load()
   channelState = { channel: initialChannel.kind === 'ready' ? initialChannel.channel : null,
     packagedChannel, changing: false,
     ...(initialChannel.kind === 'error' ? { error: configurationFailure(initialChannel.error) } : {}) }
   const updateChannel = initialChannel.kind === 'ready' ? initialChannel.channel : packagedChannel
+  const platformUpdatesActive = desktopProduct.platformUpdates === true && !desktopProduct.managedUpdates
+  const platformTarget: PlatformUpdateSource['target'] | undefined = process.platform === 'win32'
+    ? 'win-x64'
+    : process.platform === 'darwin'
+      ? (process.arch === 'arm64' ? 'mac-arm64' : 'mac-x64')
+      : undefined
+  const updatePublicKey = process.env.DSH_DESKTOP_UPDATE_PUBLIC_KEY?.trim() || desktopProduct.updatePublicKey?.trim() || ''
+  const allowLoopbackUpdateHttp = process.env.WAIBIBABO_ALLOW_LOOPBACK_HTTP === '1'
+  let cachedUpdateSession: DesktopHostUpdateAuthSession | null = null
+  const resolvePlatformUpdateSession = async (forceRefresh = false): Promise<{ origin: string; token: string } | null> => {
+    if (!forceRefresh && cachedUpdateSession !== null && Date.parse(cachedUpdateSession.expiresAt) - Date.now() > 60_000) {
+      return { origin: cachedUpdateSession.origin, token: cachedUpdateSession.token }
+    }
+    const host = backend.host
+    if (host === undefined) return null
+    try {
+      const next = await host.requestUpdateAuthSession()
+      cachedUpdateSession = next
+      return next === null ? null : { origin: next.origin, token: next.token }
+    } catch {
+      cachedUpdateSession = null
+      return null
+    }
+  }
+  const macosUnsignedPlatform = platformUpdatesActive && process.platform === 'darwin' && (process.arch === 'arm64' || process.arch === 'x64')
+  const macosUpdater = macosUnsignedPlatform
+    ? new MacOSUnsignedPlatformUpdater({
+      arch: process.arch as 'arm64' | 'x64',
+      currentVersion: () => app.isPackaged ? app.getVersion() : desktopProduct.version,
+      downloadsDir: () => app.getPath('downloads'),
+      openInstaller: filePath => shell.openPath(filePath),
+      publicKey: updatePublicKey,
+      allowLoopbackHttp: allowLoopbackUpdateHttp,
+    })
+    : undefined
+  const platformUpdateSource: PlatformUpdateSource | undefined = platformUpdatesActive && platformTarget !== undefined
+    ? {
+      target: platformTarget,
+      resolveSession: resolvePlatformUpdateSession,
+      publicKey: updatePublicKey,
+      allowLoopbackHttp: allowLoopbackUpdateHttp,
+      externalInstaller: macosUnsignedPlatform,
+    }
+    : undefined
+
   const updates = new DesktopUpdateCoordinator(
     publishUpdate,
     async () => {
+      if (macosUnsignedPlatform) {
+        const parent = currentDialogWindow()
+        if (parent === undefined || !await prepareDesktopUpdateWindow(parent, locale.messages.updateFullscreenTimeout)) return false
+        const result = await updateDialog.show(parent, {
+          type: 'info',
+          title: locale.messages.updateTitle,
+          message: `新版本 ${updates.state.version ?? ''} 安装包已下载完成`,
+          detail: '点击打开 DMG 镜像后，请将应用拖入“应用程序”文件夹替换旧版本，然后重新打开应用。',
+          buttons: ['打开安装包', locale.messages.updateLater],
+          defaultId: 0,
+          cancelId: 1,
+        })
+        return result.response === 0
+      }
       await commandManager.idle()
       await workspaceRecovery
       await startup?.catch(() => undefined)
@@ -767,9 +831,13 @@ async function main(): Promise<void> {
       }
       return true
     },
-    undefined, () => app.isPackaged && desktopProduct.managedUpdates, undefined,
+    macosUpdater,
+    () => (app.isPackaged || process.env.DSH_DESKTOP_PLATFORM_UPDATES_DEV === '1') && (desktopProduct.managedUpdates || platformUpdatesActive),
+    () => app.isPackaged ? app.getVersion() : desktopProduct.version,
     (success, reason) => { void track('desktop_upgrade_download_result', { is_success: success, ...reason === undefined ? {} : { error_reason: reason } }) },
     updateChannel,
+    macosUpdater === undefined ? undefined : () => macosUpdater.discard(),
+    platformUpdateSource,
   )
 
   if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)
@@ -783,6 +851,12 @@ async function main(): Promise<void> {
   }
 
   const updateSchedule = new DesktopUpdateSchedule(updates, resolveDesktopUpdateScheduleConfig(process.env))
+  triggerPlatformSignedInCheck = () => {
+    cachedUpdateSession = null
+    if (!quitting && platformUpdatesActive) {
+      void updateSchedule.check(false, true).catch((error: unknown) => { console.error(error) })
+    }
+  }
 
   const downloadUpdate = async (version: string, revision = updates.revision): Promise<DesktopUpdateState> => {
     void track('desktop_upgrade_click', {})
@@ -1072,6 +1146,12 @@ async function main(): Promise<void> {
         if (isMandatory()) { mandatoryUI?.focus(); return }
         if (state.phase === 'error' && state.failedOperation === 'check') { await showUpdateFailure(state); return }
         if (state.phase === 'idle') {
+          if (platformUpdatesActive && cachedUpdateSession === null) {
+            await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
+              message: '请先登录平台账号',
+              detail: '软件更新包仅向已登录用户提供，请完成登录后再检查更新。' })
+            return
+          }
           await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
             message: locale.messages.updateCurrent,
             detail: formatDesktopMessage(locale.messages.updateCurrentDetail, { version: app.getVersion() }) })

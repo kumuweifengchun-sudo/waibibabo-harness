@@ -10,6 +10,8 @@ import {
   FileTypeIcon,
   fileExtension,
   fileSizeText,
+  formatCompactNumber,
+  formatGroupedNumber,
   IconCheckOutlineRegular,
   IconChevronRightOutlineRegular,
   IconCodeOutlineRegular,
@@ -769,6 +771,14 @@ function requestErrorMessage(
   return request.error
 }
 
+function formatTokenCount(value: number, t: TrajectoryTranslate): string {
+  return t('unit.tokens', { value: formatCompactNumber(value) })
+}
+
+function exactTokenTitle(value: number, t: TrajectoryTranslate): string | undefined {
+  return value >= 1_000 ? t('unit.tokens', { value: formatGroupedNumber(value) }) : undefined
+}
+
 function TokenRows({ cell, t }: { cell: TrajectoryCellProps; t: TrajectoryTranslate }) {
   const content = cell.output !== undefined && cell.think !== undefined
     ? Math.max(0, cell.output - cell.think)
@@ -777,18 +787,20 @@ function TokenRows({ cell, t }: { cell: TrajectoryCellProps; t: TrajectoryTransl
     <>
       <div>
         <dt>{t('usage.tokens')}</dt>
-        <dd>{cell.output === undefined ? '—' : t('unit.tokens', { value: cell.output })}</dd>
+        <dd title={cell.output === undefined ? undefined : exactTokenTitle(cell.output, t)}>
+          {cell.output === undefined ? '—' : formatTokenCount(cell.output, t)}
+        </dd>
       </div>
       {cell.think !== undefined && (
         <div className={css.requestTokenDetail}>
           <dt>{t('usage.reasoning')}</dt>
-          <dd>{t('unit.tokens', { value: cell.think })}</dd>
+          <dd title={exactTokenTitle(cell.think, t)}>{formatTokenCount(cell.think, t)}</dd>
         </div>
       )}
       {content !== undefined && (
         <div className={css.requestTokenDetail}>
           <dt>{t('usage.content')}</dt>
-          <dd>{t('unit.tokens', { value: content })}</dd>
+          <dd title={exactTokenTitle(content, t)}>{formatTokenCount(content, t)}</dd>
         </div>
       )}
     </>
@@ -813,39 +825,39 @@ function UsageRows({ usage, t }: { usage: TrajectoryUsage | undefined; t: Trajec
   return (
     <dl className={css.overview}>
       {totalInput !== undefined && (
-        <div><dt>{t('usage.input')}</dt><dd>{t('unit.tokens', { value: totalInput })}</dd></div>
+        <div><dt>{t('usage.input')}</dt><dd title={exactTokenTitle(totalInput, t)}>{formatTokenCount(totalInput, t)}</dd></div>
       )}
       {usage.cacheRead !== undefined && (
         <div className={css.requestTokenDetail}>
           <dt>{t('usage.cached')}</dt>
-          <dd>{t('unit.tokens', { value: usage.cacheRead })}</dd>
+          <dd title={exactTokenTitle(usage.cacheRead, t)}>{formatTokenCount(usage.cacheRead, t)}</dd>
         </div>
       )}
       {usage.cacheWrite !== undefined && (
         <div className={css.requestTokenDetail}>
           <dt>{t('usage.cacheCreated')}</dt>
-          <dd>{t('unit.tokens', { value: usage.cacheWrite })}</dd>
+          <dd title={exactTokenTitle(usage.cacheWrite, t)}>{formatTokenCount(usage.cacheWrite, t)}</dd>
         </div>
       )}
       {usage.input !== undefined && (
         <div className={css.requestTokenDetail}>
           <dt>{t('usage.other')}</dt>
-          <dd>{t('unit.tokens', { value: usage.input })}</dd>
+          <dd title={exactTokenTitle(usage.input, t)}>{formatTokenCount(usage.input, t)}</dd>
         </div>
       )}
       {usage.output !== undefined && (
-        <div><dt>{t('usage.output')}</dt><dd>{t('unit.tokens', { value: usage.output })}</dd></div>
+        <div><dt>{t('usage.output')}</dt><dd title={exactTokenTitle(usage.output, t)}>{formatTokenCount(usage.output, t)}</dd></div>
       )}
       {usage.reasoning !== undefined && (
         <div className={css.requestTokenDetail}>
           <dt>{t('usage.reasoning')}</dt>
-          <dd>{t('unit.tokens', { value: usage.reasoning })}</dd>
+          <dd title={exactTokenTitle(usage.reasoning, t)}>{formatTokenCount(usage.reasoning, t)}</dd>
         </div>
       )}
       {otherOutput !== undefined && (
         <div className={css.requestTokenDetail}>
           <dt>{t('usage.content')}</dt>
-          <dd>{t('unit.tokens', { value: otherOutput })}</dd>
+          <dd title={exactTokenTitle(otherOutput, t)}>{formatTokenCount(otherOutput, t)}</dd>
         </div>
       )}
     </dl>

@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom'
 import type { UseProjection } from '@deepseek-ai/dsh-api-session-controller/client'
 // Type-only: the `contextPressure` / `contextBreakdown` projection key merges.
 import type {} from '@deepseek-ai/dsh-token-meter/client'
-import { Tooltip, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Tooltip, formatCompactNumber, formatGroupedNumber, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ComposerBarProps } from '../contract/slots.ts'
 import { contextOccupancy } from '../context-occupancy.ts'
 import css from './ContextMeter.module.css'
@@ -34,15 +34,14 @@ const ROWS = [
  * Format a token count for the compact context panel.
  * @param value - token count.
  * @param t - Conversation locale seat with shared compact-number templates.
- * @returns Compact localized count using K or M when needed.
+ * @returns Compact localized count using K, M, or B when needed.
  */
 function formatTokens(value: number, t: ComposerBarProps['t']): string {
-  const scaled = (candidate: number): string => candidate >= 100
-    ? String(Math.round(candidate))
-    : String(Math.round(candidate * 10) / 10)
-  if (value < 1_000) return String(value)
-  if (value < 1_000_000) return t('number.thousand', { value: scaled(value / 1_000) })
-  return t('number.million', { value: scaled(value / 1_000_000) })
+  return formatCompactNumber(value, {
+    thousand: scaled => t('number.thousand', { value: scaled }),
+    million: scaled => t('number.million', { value: scaled }),
+    billion: scaled => t('number.billion', { value: scaled }),
+  })
 }
 
 export interface ContextMeterProps {
@@ -140,7 +139,12 @@ export function ContextMeter({ useProjection, t, contextWindow }: ContextMeterPr
             <span className={css.headline}>{headAfter}</span>
             {/* `~`: usedTokens prefers projectedTokens, whose surface delta is
                 heuristically repriced on top of the provider-anchored sample. */}
-            <span className={css.figures}>
+            <span
+              className={css.figures}
+              title={context.usedTokens >= 1_000 || context.contextWindow >= 1_000
+                ? `~${formatGroupedNumber(context.usedTokens)} / ${formatGroupedNumber(context.contextWindow)}`
+                : undefined}
+            >
               {`~${formatTokens(context.usedTokens, t)} / ${formatTokens(context.contextWindow, t)}`}
             </span>
           </div>
@@ -161,7 +165,9 @@ export function ContextMeter({ useProjection, t, contextWindow }: ContextMeterPr
                     <span className={`${css.swatch} ${row.color}`} aria-hidden />
                     {t(row.label)}
                   </dt>
-                  <dd>{`~${formatTokens(breakdown[row.key], t)}`}</dd>
+                  <dd title={breakdown[row.key] >= 1_000 ? `~${formatGroupedNumber(breakdown[row.key])}` : undefined}>
+                    {`~${formatTokens(breakdown[row.key], t)}`}
+                  </dd>
                 </div>
               ))}
             </dl>

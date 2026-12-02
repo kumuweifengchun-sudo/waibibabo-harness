@@ -14,6 +14,12 @@ export interface Config {
   geminiCountTokensRatio?: number
   /** Interval between queries for an accepted media task while its panel is open. */
   mediaPollIntervalMs?: number
+  /** Default relative directory under the session workspace where chat media tools save generated files. */
+  mediaOutputDir?: string
+  /** Maximum time a chat video-generation tool waits while polling an accepted task, in milliseconds. */
+  videoToolTimeoutMs?: number
+  /** Maximum byte size allowed when downloading a generated image or video from a remote gateway URL. */
+  mediaDownloadLimitBytes?: number
   /** Default Responses transport before per-model overrides: HTTP streaming, or auto to prefer WebSocket with HTTP fallback. */
   responsesTransport?: 'auto' | 'sse'
   /** Enable automatic previous_response_id chaining only for gateways with verified incremental Responses support. */
@@ -64,6 +70,9 @@ export interface Config {
 export const Config = z.object({
   geminiCountTokensRatio: z.number().min(0).max(1).default(0.8),
   mediaPollIntervalMs: z.number().step(1).min(100).default(3000),
+  mediaOutputDir: z.string().min(1).default('generated'),
+  videoToolTimeoutMs: z.natural().min(1000).default(600000),
+  mediaDownloadLimitBytes: z.natural().min(1024).default(200 * 1024 * 1024),
   platformOrigin: z.string().required(),
   accountOrigins: z.array(z.string()).default([]),
   connectionProbeTimeoutMs: z.natural().min(100).default(5000),

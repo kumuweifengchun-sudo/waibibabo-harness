@@ -729,7 +729,7 @@ describe('ChangedFiles card', () => {
     const card = view.container.querySelector('[data-changed-files]')
     if (!(card instanceof HTMLElement)) throw new Error('changed-files card missing')
     expect(within(card).getByText('Edited 11 files')).toBeTruthy()
-    expect(within(card).getByText('+1,232')).toBeTruthy()
+    expect(within(card).getByText('+1.2K').getAttribute('title')).toBe('+1,232')
     expect(within(card).getByText('-326')).toBeTruthy()
     expect(within(card).getByText('Preview in sidebar')).toBeTruthy()
     expect(within(card).getAllByRole('listitem')).toHaveLength(4)
@@ -805,7 +805,7 @@ describe('ChangedFiles card', () => {
     expect(view.queryByText(en['presented.error'])).toBeNull()
     expect(view.getByText('+42')).toBeTruthy()
     expect(view.getByText('+143')).toBeTruthy()
-    expect(view.getByText('+1,232')).toBeTruthy()
+    expect(view.getByText('+1.2K').getAttribute('title')).toBe('+1,232')
   })
 
   it('renders without a fold for three files or fewer and beside delivery cards', () => {

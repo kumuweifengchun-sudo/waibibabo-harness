@@ -8,6 +8,7 @@ import type { ReactNode } from 'react'
 import {
   IconChevronDownOutlineRegular, IconCompareSplitOutlineRegular, IconInspectOutlineRegular,
   IconNowrapFillRegular, IconWrapFillRegular, Menu, PathLabel, Tooltip,
+  formatCompactNumber, formatGroupedNumber,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
@@ -23,8 +24,6 @@ import type { NS } from './locales.ts'
 import { FileDiff } from './FileDiff.tsx'
 import diffCss from './FileDiff.module.css'
 import css from './ReviewTab.module.css'
-
-const GROUPED = new Intl.NumberFormat('en-US')
 
 /** Summary and comparison reads, desktop metadata, and the native open supplied by the plugin. */
 export interface ReviewInjected {
@@ -55,8 +54,12 @@ function Counts({ file, t }: { file: WorkspaceChangedFile } & PropsLocale<typeof
   if (file.binary === true) return <span className={css.label}>{t('changes.binary')}</span>
   if (file.oversized === true) return <span className={css.label}>{t('changes.oversized')}</span>
   return <>
-    <span className={css.added}>{t('changes.added', { count: GROUPED.format(file.added) })}</span>
-    <span className={css.deleted}>{t('changes.deleted', { count: GROUPED.format(file.deleted) })}</span>
+    <span className={css.added} title={file.added >= 1_000 ? t('changes.added', { count: formatGroupedNumber(file.added) }) : undefined}>
+      {t('changes.added', { count: formatCompactNumber(file.added) })}
+    </span>
+    <span className={css.deleted} title={file.deleted >= 1_000 ? t('changes.deleted', { count: formatGroupedNumber(file.deleted) }) : undefined}>
+      {t('changes.deleted', { count: formatCompactNumber(file.deleted) })}
+    </span>
   </>
 }
 

@@ -21,6 +21,9 @@ export function VideoPanelIcon({ size }: PropsRuntime<'sidebar.panellist'>) { re
  */
 export function VideoPanel(props: PlatformProps) {
   const account = props.useAccount(value => value.view)
+  if (account?.mediaFeatures?.videoGenerationEnabled === false) {
+    return <div className={css.page}><section className={styles.page}><p className={css.muted}>{props.t('mediaFeatureVideoDisabled')}</p></section></div>
+  }
   return account?.status === 'signed-in' ? <VideoWorkspace key={account.profile?.id} {...props} /> : <PlatformLogin {...props} />
 }
 

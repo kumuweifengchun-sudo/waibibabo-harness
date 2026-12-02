@@ -61,35 +61,48 @@ export class Sub2apiMedia extends TypertRemoteService {
   submit(input: MediaSubmission): Promise<PlatformResult<MediaReceipt>> {
     return this.access.run(async () => {
       const owner = this.owner()
-      const { groupId, model } = input.input
-      const group = this.access.group(groupId)
-      if (!group || (input.kind === 'video' ? !group.videoGeneration
-        : !group.imageGeneration || !['grok', 'openai'].includes(group.platform) || isVideoModel(model))) throw new AccountError('unavailable')
       const flight = owner + '/' + input.kind
       if (this.submitting.has(flight)) throw new AccountError('busy')
       this.submitting.add(flight)
       try {
-        const uploadLimits = group.platform === 'grok'
-          ? { ...this.access.uploadLimits, maxCount: Math.min(this.access.uploadLimits.maxCount, 5) }
-          : this.access.uploadLimits
-        const request = input.kind === 'video' ? { path: '/v2/video_generation', body: videoRequest(input.input) }
-          : imageRequest(input.input, uploadLimits)
-        const { client, token } = await this.access.gateway(groupId, owner)
-        const raw = await client.request(input.kind === 'image' ? request.path + '/async' : request.path,
-          { token, body: request.body, timeoutMs: this.access.timeoutMs })
-        const task: MediaTask = { key: randomUUID() as MediaTaskKey, id: submittedTaskId(raw), groupId, model: model.trim(),
-          kind: input.kind, createdAt: Date.now() }
-        if (this.owner() !== owner) throw new AccountError('authorization')
-        try {
-          await this.access.receipts(owner, tasks => [task, ...tasks])
-        } catch (error) {
-          if (!(error instanceof AccountError) || error.code !== 'storage') throw error
-          this.unsaved.set(task.key, { owner, task })
-          return { task, saved: false }
-        }
-        return { task, saved: true }
+        return await this.submitTask(owner, input)
       } finally { this.submitting.delete(flight) }
     }, true)
+  }
+
+  /** Submit an image or video task on behalf of an agent tool without contending with the UI panel lock.
+   * @param input - Media type and generation settings.
+   * @param signal - Cooperative cancellation for the submission request.
+   * @returns the accepted task and its local persistence state.
+   */
+  submitForTool(input: MediaSubmission, signal?: AbortSignal): Promise<PlatformResult<MediaReceipt>> {
+    return this.access.run(async () => this.submitTask(this.owner(), input, signal), true)
+  }
+
+  private async submitTask(owner: string, input: MediaSubmission, signal?: AbortSignal): Promise<MediaReceipt> {
+    const { groupId, model } = input.input
+    const group = this.access.group(groupId)
+    if (!group || (input.kind === 'video' ? !group.videoGeneration
+      : !group.imageGeneration || !['grok', 'openai'].includes(group.platform) || isVideoModel(model))) throw new AccountError('unavailable')
+    const uploadLimits = group.platform === 'grok'
+      ? { ...this.access.uploadLimits, maxCount: Math.min(this.access.uploadLimits.maxCount, 5) }
+      : this.access.uploadLimits
+    const request = input.kind === 'video' ? { path: '/v2/video_generation', body: videoRequest(input.input) }
+      : imageRequest(input.input, uploadLimits)
+    const { client, token } = await this.access.gateway(groupId, owner)
+    const raw = await client.request(input.kind === 'image' ? request.path + '/async' : request.path,
+      { token, body: request.body, timeoutMs: this.access.timeoutMs, ...(signal && { signal }) })
+    const task: MediaTask = { key: randomUUID() as MediaTaskKey, id: submittedTaskId(raw), groupId, model: model.trim(),
+      kind: input.kind, createdAt: Date.now() }
+    if (this.owner() !== owner) throw new AccountError('authorization')
+    try {
+      await this.access.receipts(owner, tasks => [task, ...tasks])
+    } catch (error) {
+      if (!(error instanceof AccountError) || error.code !== 'storage') throw error
+      this.unsaved.set(task.key, { owner, task })
+      return { task, saved: false }
+    }
+    return { task, saved: true }
   }
 
   /** Read task history without querying a gateway.

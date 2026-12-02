@@ -1,6 +1,6 @@
 /** Paginated platform usage and cost details, rendered without browser credentials. */
 import { useEffect, useState } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { Sub2apiGroupId, UsageRecord } from '../types.ts'
 import type { AccountInjected } from './AccountSection.tsx'
@@ -11,6 +11,8 @@ import { failureKeys } from './errors.ts'
 
 type SharedProps = PropsLocale<'sub2api.account'> & InjectFace<AccountInjected>
 const money = (value: number) => value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const exactTitle = (value: number | null | undefined) => value !== null && value !== undefined && value >= 1_000
+  ? formatGroupedNumber(value) : undefined
 const usageModes = [
   ['ws_v2', 'usageWebSocket'], ['stream', 'usageHttpStream'], ['sync', 'usageNonStream'],
 ] as const
@@ -63,8 +65,8 @@ function UsageContent(props: SharedProps & { inDialog?: boolean }) {
       <PlatformPanel title={t('usageSummary')} actions={<span className={layout.metadata}>{t('usageRange', { start: state.query.startDate, end: state.query.endDate })}</span>}>
         {page.statisticsError !== undefined && <p role="alert" className={css.error}>{t('usageStatsUnavailable')}</p>}
         <div className={css.usageMetrics}>
-          <div><span>{t('usageRequests')}</span><strong>{page.requests?.toLocaleString('zh-CN') ?? '—'}</strong></div>
-          <div><span>{t('usageTokens')}</span><strong>{page.tokens?.toLocaleString('zh-CN') ?? '—'}</strong></div>
+          <div><span>{t('usageRequests')}</span><strong title={exactTitle(page.requests)}>{page.requests === null ? '—' : formatCompactNumber(page.requests)}</strong></div>
+          <div><span>{t('usageTokens')}</span><strong title={exactTitle(page.tokens)}>{page.tokens === null ? '—' : formatCompactNumber(page.tokens)}</strong></div>
           <div><span>{t('usageCost')}</span><strong>{page.cost === null ? '—' : money(page.cost)}</strong></div>
         </div>
       </PlatformPanel>
@@ -76,7 +78,10 @@ function UsageContent(props: SharedProps & { inDialog?: boolean }) {
           </tr></thead><tbody>{page.items.map(record => <tr key={record.id}>
             <td>{new Date(record.createdAt).toLocaleString('zh-CN', { hour12: false })}</td>
             <td><span>{record.model}</span>{record.responseModel && <small>{t('usageResponseModel')} · {record.responseModel}</small>}<small>{record.group ?? '—'}</small></td>
-            <td>{record.inputTokens.toLocaleString('zh-CN')} / {record.outputTokens.toLocaleString('zh-CN')}</td>
+            <td title={record.inputTokens >= 1_000 || record.outputTokens >= 1_000
+              ? `${formatGroupedNumber(record.inputTokens)} / ${formatGroupedNumber(record.outputTokens)}` : undefined}>
+              {formatCompactNumber(record.inputTokens)} / {formatCompactNumber(record.outputTokens)}
+            </td>
             <td>{money(record.actualCost)}</td><td>{duration(record.durationMs)}</td>
             <td><Button variant="ghost" onClick={() => { setSelected(record) }}>{t('usageDetails')}</Button></td>
           </tr>)}</tbody></table>
@@ -93,7 +98,7 @@ function UsageContent(props: SharedProps & { inDialog?: boolean }) {
           <dt>{t('usageRequestId')}</dt><dd>{selected.requestId || '—'}</dd>
           <dt>{t('usageModel')}</dt><dd>{selected.model}</dd>
           {selected.responseModel && <><dt>{t('usageResponseModel')}</dt><dd>{selected.responseModel}</dd></>}
-          {selected.videoCount !== undefined && <><dt>{t('usageVideos')}</dt><dd>{selected.videoCount}</dd></>}
+          {selected.videoCount !== undefined && <><dt>{t('usageVideos')}</dt><dd title={exactTitle(selected.videoCount)}>{formatCompactNumber(selected.videoCount)}</dd></>}
           {selected.videoDurationSeconds !== undefined && <><dt>{t('usageVideoDuration')}</dt><dd>{t('mediaSeconds', { value: String(selected.videoDurationSeconds) })}</dd></>}
           {selected.videoResolution && <><dt>{t('videoResolution')}</dt><dd>{selected.videoResolution}</dd></>}
           <dt>{t('usageGroup')}</dt><dd>{selected.group ?? '—'}</dd>
@@ -106,13 +111,13 @@ function UsageContent(props: SharedProps & { inDialog?: boolean }) {
           <dt>{t('usageDuration')}</dt><dd>{duration(selected.durationMs)}</dd>
         </dl></PlatformPanel>
         <PlatformPanel title={t('usageTokenBreakdown')}><dl className={css.usageDetails}>
-          <dt>{t('usageInput')}</dt><dd>{selected.inputTokens.toLocaleString('zh-CN')}</dd>
-          <dt>{t('usageOutput')}</dt><dd>{selected.outputTokens.toLocaleString('zh-CN')}</dd>
-          <dt>{t('usageCacheRead')}</dt><dd>{selected.cacheReadTokens.toLocaleString('zh-CN')}</dd>
-          <dt>{t('usageCacheWrite')}</dt><dd>{selected.cacheWriteTokens.toLocaleString('zh-CN')}</dd>
-          {selected.cacheWrite5mTokens !== undefined && <><dt>{t('usageCacheWrite5m')}</dt><dd>{selected.cacheWrite5mTokens.toLocaleString('zh-CN')}</dd></>}
-          {selected.cacheWrite1hTokens !== undefined && <><dt>{t('usageCacheWrite1h')}</dt><dd>{selected.cacheWrite1hTokens.toLocaleString('zh-CN')}</dd></>}
-          <dt>{t('usageImages')}</dt><dd>{selected.imageCount}</dd>
+          <dt>{t('usageInput')}</dt><dd title={exactTitle(selected.inputTokens)}>{formatCompactNumber(selected.inputTokens)}</dd>
+          <dt>{t('usageOutput')}</dt><dd title={exactTitle(selected.outputTokens)}>{formatCompactNumber(selected.outputTokens)}</dd>
+          <dt>{t('usageCacheRead')}</dt><dd title={exactTitle(selected.cacheReadTokens)}>{formatCompactNumber(selected.cacheReadTokens)}</dd>
+          <dt>{t('usageCacheWrite')}</dt><dd title={exactTitle(selected.cacheWriteTokens)}>{formatCompactNumber(selected.cacheWriteTokens)}</dd>
+          {selected.cacheWrite5mTokens !== undefined && <><dt>{t('usageCacheWrite5m')}</dt><dd title={exactTitle(selected.cacheWrite5mTokens)}>{formatCompactNumber(selected.cacheWrite5mTokens)}</dd></>}
+          {selected.cacheWrite1hTokens !== undefined && <><dt>{t('usageCacheWrite1h')}</dt><dd title={exactTitle(selected.cacheWrite1hTokens)}>{formatCompactNumber(selected.cacheWrite1hTokens)}</dd></>}
+          <dt>{t('usageImages')}</dt><dd title={exactTitle(selected.imageCount)}>{formatCompactNumber(selected.imageCount)}</dd>
         </dl></PlatformPanel>
         <PlatformPanel title={t('usageCostBreakdown')}><dl className={css.usageDetails}>
           <dt>{t('usageBilling')}</dt><dd>{t(selected.billingType === 0 ? 'usageBalanceBilling' : selected.billingType === 1 ? 'usageSubscriptionBilling' : 'usageOtherBilling')}</dd>

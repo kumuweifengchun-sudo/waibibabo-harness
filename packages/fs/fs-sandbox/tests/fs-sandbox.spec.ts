@@ -336,4 +336,25 @@ describe('patch, delete, and move fences', () => {
       expect(await fs.deleteFile(out)).toEqual({ before: 'patched\n' })
     }
   })
+
+  it.each(['read-only', 'workspace-write', 'danger-full-access'] as const)('fences writeBytes under %s', async (mode) => {
+    await boot(mode)
+    const raw = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff])
+    const insideTarget = await target(join(workspace, 'generated', 'a.png'))
+    const outsideTarget = await target(join(outside, 'a.png'))
+    if (mode === 'read-only') {
+      await expect(fs.writeBytes(insideTarget, raw)).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+      expect(existsSync(join(workspace, 'generated', 'a.png'))).toBe(false)
+    } else if (mode === 'workspace-write') {
+      await expect(fs.writeBytes(outsideTarget, raw)).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+      const outcome = await fs.writeBytes(insideTarget, raw)
+      expect(outcome.operation).toBe('create')
+      expect(outcome.bytes).toBe(raw.byteLength)
+      expect(new Uint8Array(await readFile(join(workspace, 'generated', 'a.png')))).toEqual(raw)
+    } else {
+      const outcome = await fs.writeBytes(outsideTarget, raw)
+      expect(outcome.operation).toBe('create')
+      expect(new Uint8Array(await readFile(join(outside, 'a.png')))).toEqual(raw)
+    }
+  })
 })

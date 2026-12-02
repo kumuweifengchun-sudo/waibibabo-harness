@@ -873,6 +873,25 @@ describe('symlink targetKey identity', () => {
   })
 })
 
+describe('writeBytes', () => {
+  it('atomically creates and updates raw binary files including missing parent directories', async () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0xfe, 0x01])
+    const target = await fs.resolve('nested/generated/out.png')
+    const created = await fs.writeBytes(target, png, { kind: 'createIfAbsent' })
+    expect(created.operation).toBe('create')
+    expect(created.bytes).toBe(png.byteLength)
+    expect(new Uint8Array(await readFile(join(dir, 'nested/generated/out.png')))).toEqual(png)
+
+    await expect(fs.writeBytes(target, png, { kind: 'createIfAbsent' })).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
+
+    const updatedBytes = new Uint8Array([0x00, 0x01, 0x02])
+    const updated = await fs.writeBytes(target, updatedBytes)
+    expect(updated.operation).toBe('update')
+    expect(updated.bytes).toBe(updatedBytes.byteLength)
+    expect(new Uint8Array(await readFile(join(dir, 'nested/generated/out.png')))).toEqual(updatedBytes)
+  })
+})
+
 describe('HMR / disposal', () => {
   it('disposing the fiber withdraws ctx.fs', async () => {
     const local = new Context()

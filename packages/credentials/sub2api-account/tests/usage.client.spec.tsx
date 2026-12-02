@@ -105,6 +105,52 @@ it('shows token, cost, endpoint and latency details and retains rows on query fa
   expect(screen.getByText(zh.usageLogin)).toBeDefined()
 })
 
+it('abbreviates large request and token counts while keeping exact values in titles and exact cost', () => {
+  const f = fixture()
+  const largeRecord: UsageRecord = {
+    ...record,
+    inputTokens: 272_713,
+    outputTokens: 32_828,
+    cacheReadTokens: 2_738_476,
+    cacheWriteTokens: 3_000,
+    cacheWrite5mTokens: 1_500,
+    cacheWrite1hTokens: 1_500,
+  }
+  const state = f.usage.getSnapshot()
+  if (state.data === null) throw new Error('fixture has no records')
+  act(() => {
+    f.usage.set({
+      ...state,
+      data: {
+        ...state.data!,
+        items: [largeRecord],
+        total: 8_983,
+        totalPages: 450,
+        requests: 8_983,
+        tokens: 751_529_171,
+        cost: 736.5,
+      },
+    })
+  })
+  const summary = within(screen.getByRole('region', { name: zh.usageSummary }))
+  expect(summary.getByText('9K').getAttribute('title')).toBe('8,983')
+  expect(summary.getByText('752M').getAttribute('title')).toBe('751,529,171')
+  expect(summary.getByText('736.50')).toBeTruthy()
+  const records = within(screen.getByRole('region', { name: zh.usageRecords }))
+  expect(records.getByText('273K / 32.8K').getAttribute('title')).toBe('272,713 / 32,828')
+  expect(records.getByText('第 1 / 450 页，共 9K 条').getAttribute('title')).toBe('8,983')
+  fireEvent.click(records.getByRole('button', { name: zh.usageDetails }))
+  const details = within(screen.getByRole('dialog'))
+  expect(details.getByText(zh.usageInput).nextElementSibling?.textContent).toBe('273K')
+  expect(details.getByText(zh.usageInput).nextElementSibling?.getAttribute('title')).toBe('272,713')
+  expect(details.getByText(zh.usageOutput).nextElementSibling?.textContent).toBe('32.8K')
+  expect(details.getByText(zh.usageCacheRead).nextElementSibling?.textContent).toBe('2.7M')
+  expect(details.getByText(zh.usageCacheRead).nextElementSibling?.getAttribute('title')).toBe('2,738,476')
+  expect(details.getByText(zh.usageCacheWrite).nextElementSibling?.textContent).toBe('3K')
+  expect(details.getByText(zh.usageCacheWrite5m).nextElementSibling?.textContent).toBe('1.5K')
+  expect(details.getByText(zh.usageCacheWrite1h).nextElementSibling?.textContent).toBe('1.5K')
+})
+
 it('never requests or displays retained usage when signed out', () => {
   const f = fixture(false)
   expect(f.loadUsage).not.toHaveBeenCalled()

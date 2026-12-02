@@ -1,6 +1,7 @@
 /** User-authorized downloads and separate installation of one version-bound Desktop release. */
 
 import { existsSync } from 'node:fs'
+import type { OutgoingHttpHeaders } from 'node:http'
 import { join } from 'node:path'
 import { app } from 'electron'
 import electronUpdater, { type AppUpdater, type ProgressInfo, type UpdateInfo, type UpdateCheckResult } from 'electron-updater'
@@ -9,10 +10,43 @@ import type { DesktopUpdateState } from './ipc.ts'
 import { DesktopUpdateHttpExecutor } from './updates/electron-updater/http-executor.ts'
 import { DesktopUpdatePreparationError, downloadFailureDetails } from './update-error.ts'
 import type { DesktopUpdateChannel } from './update-channel.ts'
-import { selectUpdateChannel } from './updates/electron-updater/channel.ts'
+import { selectUpdateChannel, type ChannelConfigurableUpdater } from './updates/electron-updater/channel.ts'
 import { discardDesktopUpdate } from './updates/electron-updater/discard.ts'
 
 const { autoUpdater } = electronUpdater
+
+/** Updater contract shared by electron-updater and the unsigned macOS DMG adapter. */
+export interface DesktopAppUpdater extends ChannelConfigurableUpdater {
+  autoDownload: boolean
+  autoInstallOnAppQuit: boolean
+  requestHeaders?: OutgoingHttpHeaders | null | undefined
+  setFeedURL?(options: { provider: 'generic'; url: string; channel?: string }): void
+  checkForUpdates(): Promise<UpdateCheckResult | null>
+  downloadUpdate(cancellationToken?: UpdateCheckResult['cancellationToken']): Promise<string[]>
+  quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void
+  on(event: 'download-progress', listener: (progress: ProgressInfo) => void): unknown
+  on(event: 'update-downloaded', listener: (info: UpdateInfo) => void): unknown
+  on(event: 'error', listener: (error: Error) => void): unknown
+  off(event: 'download-progress', listener: (progress: ProgressInfo) => void): unknown
+  off(event: 'update-downloaded', listener: (info: UpdateInfo) => void): unknown
+  off(event: 'error', listener: (error: Error) => void): unknown
+}
+
+/** Authenticated platform update source resolved dynamically from the signed-in account. */
+export interface PlatformUpdateSource {
+  readonly target: 'win-x64' | 'mac-arm64' | 'mac-x64'
+  readonly resolveSession: (forceRefresh?: boolean) => Promise<{ readonly origin: string; readonly token: string } | null>
+  readonly publicKey?: string
+  readonly allowLoopbackHttp?: boolean
+  /** True for macOS unsigned DMG mode where quitAndInstall opens the DMG instead of exiting. */
+  readonly externalInstaller?: boolean
+}
+
+function isUnauthorizedError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 401) return true
+  const message = error instanceof Error ? error.message : String(error)
+  return /\b401\b/.test(message)
+}
 
 /** Owns one updater target until its download and installation settle. */
 export class DesktopUpdateCoordinator {
@@ -60,12 +94,13 @@ export class DesktopUpdateCoordinator {
   constructor(
     private readonly publish: (state: DesktopUpdateState) => DesktopUpdateState,
     private readonly beforeRestart: () => Promise<boolean>,
-    private readonly updater: AppUpdater = autoUpdater,
+    private readonly updater: DesktopAppUpdater = autoUpdater,
     private readonly enabled: () => boolean = () => app.isPackaged && existsSync(join(process.resourcesPath, 'app-update.yml')),
     private readonly currentVersion: () => string = () => app.getVersion(),
     private readonly downloadResult?: (success: boolean, reason?: string) => void,
     private channel: DesktopUpdateChannel = 'nightly',
     private readonly discard: (updater: AppUpdater) => Promise<void> = discardDesktopUpdate,
+    private readonly platformSource?: PlatformUpdateSource,
   ) {
     if (updater === autoUpdater) {
       // electron-updater omits this internal transport property from its public declarations.
@@ -73,7 +108,11 @@ export class DesktopUpdateCoordinator {
       const transportOwner = updater as AppUpdater & { httpExecutor: DesktopUpdateHttpExecutor }
       transportOwner.httpExecutor = new DesktopUpdateHttpExecutor(
         Number(process.env.DSH_DESKTOP_UPDATE_HTTP_IDLE_TIMEOUT_MS ?? 60_000),
-        (authInfo, callback) => { updater.emit('login', authInfo, callback) },
+        (authInfo, callback) => { autoUpdater.emit('login', authInfo, callback) },
+        {
+          publicKey: platformSource?.publicKey,
+          allowLoopbackHttp: platformSource?.allowLoopbackHttp,
+        },
       )
     }
     this.updater.autoDownload = false
@@ -131,7 +170,7 @@ export class DesktopUpdateCoordinator {
       this.assertLive()
       this.release = { kind: 'none' }
       this.cancellation = undefined
-      try { await this.discard(this.updater) } catch (error) {
+      try { await this.discard(this.updater as AppUpdater) } catch (error) {
         this.suspendConfiguration('desktop update: could not retire the previous update', 'cleanup')
         throw error
       }
@@ -183,7 +222,19 @@ export class DesktopUpdateCoordinator {
       if (version !== this.candidate) throw new Error('desktop update: download confirmation is stale')
       this.setState({ phase: 'downloading', version, percent: 0 })
       try {
-        await this.updater.downloadUpdate(this.cancellation)
+        if (!await this.preparePlatformFeed(false)) {
+          this.release = { kind: 'checked', version }
+          return this.setState({ phase: 'available', version })
+        }
+        try {
+          await this.updater.downloadUpdate(this.cancellation)
+        } catch (firstError) {
+          if (this.platformSource !== undefined && isUnauthorizedError(firstError) && await this.preparePlatformFeed(true)) {
+            await this.updater.downloadUpdate(this.cancellation)
+          } else {
+            throw firstError
+          }
+        }
         if (generation !== this.generation || this.disposed) return this.current
         if (!this.downloaded) throw new Error('desktop update: platform preparation did not report readiness')
         this.downloadResult?.(true)
@@ -214,6 +265,10 @@ export class DesktopUpdateCoordinator {
       try {
         if (!await this.beforeRestart()) return this.setState({ phase: 'ready', version })
         this.assertLive()
+        if (this.platformSource?.externalInstaller === true) {
+          this.updater.quitAndInstall(false, false)
+          return this.setState({ phase: 'ready', version })
+        }
         this.release = { kind: 'handed-off', version }
         this.updater.quitAndInstall(true, true)
         return this.current
@@ -265,12 +320,37 @@ export class DesktopUpdateCoordinator {
     return this.candidate === undefined ? {} : { version: this.candidate }
   }
 
+  private async preparePlatformFeed(forceRefresh: boolean): Promise<boolean> {
+    const source = this.platformSource
+    if (source === undefined) return true
+    const session = await source.resolveSession(forceRefresh)
+    if (session === null) return false
+    const feedUrl = `${session.origin}/api/v1/desktop/updates/${this.channel}/${source.target}`
+    this.updater.requestHeaders = { Authorization: `Bearer ${session.token}` }
+    this.updater.setFeedURL?.({ provider: 'generic', url: feedUrl, channel: this.channel })
+    return true
+  }
+
   private async doCheck(): Promise<DesktopUpdateState> {
     const generation = this.generation
     try {
       this.assertLive()
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
-      const result = await this.updater.checkForUpdates()
+      if (!await this.preparePlatformFeed(false)) {
+        if (generation !== this.generation || this.disposed) return this.current
+        this.release = { kind: 'none' }
+        return this.setState({ phase: 'idle' })
+      }
+      let result: UpdateCheckResult | null
+      try {
+        result = await this.updater.checkForUpdates()
+      } catch (firstError) {
+        if (this.platformSource !== undefined && isUnauthorizedError(firstError) && await this.preparePlatformFeed(true)) {
+          result = await this.updater.checkForUpdates()
+        } else {
+          throw firstError
+        }
+      }
       if (generation !== this.generation || this.disposed) return this.current
       if (result === null) throw new Error('desktop update: no check result was returned')
       this.cancellation = result.cancellationToken

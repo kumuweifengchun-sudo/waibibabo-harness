@@ -127,9 +127,11 @@ describe('deriveStats', () => {
 describe('formatters', () => {
   it('formats token counts compactly', () => {
     expect(formatTokens(517, tEn)).toBe('517')
+    expect(formatTokens(3_000, tEn)).toBe('3K')
     expect(formatTokens(12_240, tEn)).toBe('12.2K')
     expect(formatTokens(517_000, tEn)).toBe('517K')
     expect(formatTokens(1_230_000, tEn)).toBe('1.2M')
+    expect(formatTokens(1_250_000_000, tEn)).toBe('1.3B')
   })
 
   it('formats durations under and over a minute', () => {
@@ -302,6 +304,31 @@ describe('composer stats pills', () => {
     expect(tokens.textContent).toContain('Output5 tok')
     // The time split lives on the counts pill's own dialog, not here.
     expect(dialog.textContent).not.toContain('LLM time')
+  })
+
+  it('abbreviates large token buckets in the usage dialog while keeping exact counts in titles', () => {
+    const { source } = makeSource({ nodes: [timedStep()] })
+    const largeUsage = {
+      uncachedInputTokens: 272_713,
+      cacheReadTokens: 2_738_476,
+      cacheWriteTokens: 3_000,
+      outputTokens: 32_828,
+    }
+    const view = render(<StatsPills {...props(source, { tokenUsage: largeUsage })} t={t} />)
+    const usagePill = view.getAllByRole('button')[1]!
+    fireEvent.click(usagePill)
+    const dialog = view.getByRole('dialog')
+    expect(dialog.firstChild?.textContent).toBe('Token 用量3M tok')
+    expect((dialog.firstChild?.lastChild as HTMLElement).getAttribute('title')).toBe('3,047,017 tok')
+    const tokens = dialog.querySelector('[data-session-stats-usage]') as HTMLElement
+    expect(tokens.textContent).toContain('未缓存输入273K tok')
+    expect(tokens.textContent).toContain('缓存读取2.7M tok')
+    expect(tokens.textContent).toContain('缓存写入3K tok')
+    expect(tokens.textContent).toContain('输出32.8K tok')
+    expect(tokens.querySelector('[title="272,713 tok"]')?.textContent).toBe('273K tok')
+    expect(tokens.querySelector('[title="2,738,476 tok"]')?.textContent).toBe('2.7M tok')
+    expect(tokens.querySelector('[title="3,000 tok"]')?.textContent).toBe('3K tok')
+    expect(tokens.querySelector('[title="32,828 tok"]')?.textContent).toBe('32.8K tok')
   })
 
   it('closes the dialog on Escape or an outside pointerdown', () => {

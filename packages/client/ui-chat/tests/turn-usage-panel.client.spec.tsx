@@ -38,15 +38,19 @@ describe('TurnUsagePanel', () => {
     expect(dialog.getAttribute('aria-label')).toBe('Turn usage')
     // Portaled out of the trigger's row, with a heading row carrying the total.
     expect(dialog.parentElement).toBe(document.body)
-    expect(dialog.firstChild?.textContent).toBe('Turn usage15,800 tok')
+    expect(dialog.firstChild?.textContent).toBe('Turn usage15.8K tok')
+    expect((dialog.firstChild?.lastChild as HTMLElement).getAttribute('title')).toBe('15,800 tok')
     const details = dialog.querySelector('[data-turn-usage-details]') as HTMLElement
     expect(details).toBeTruthy()
     expect(details.textContent).toContain('Provider / modeldeepseek/deepseek-chat')
     expect(details.textContent).toContain('Cache hit49.4%')
-    expect(details.textContent).toContain('Uncached input5,060 tok')
-    expect(details.textContent).toContain('Cached input4,940 tok')
+    expect(details.textContent).toContain('Uncached input5.1K tok')
+    expect(details.textContent).toContain('Cached input4.9K tok')
     expect(details.textContent).toContain('Cache write0 tok')
-    expect(details.textContent).toContain('Output5,800 tok (42 tok reasoning)')
+    expect(details.textContent).toContain('Output5.8K tok (42 tok reasoning)')
+    expect(details.querySelector('[title="5,060 tok"]')?.textContent).toBe('5.1K tok')
+    expect(details.querySelector('[title="4,940 tok"]')?.textContent).toBe('4.9K tok')
+    expect(details.querySelector('[title="5,800 tok"]')?.textContent).toBe('5.8K tok')
     expect(details.textContent).not.toContain('Total')
   })
 

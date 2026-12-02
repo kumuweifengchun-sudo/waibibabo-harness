@@ -1,6 +1,6 @@
 /** Sections, contextual help and status controls shared by the platform settings. */
 import { useId, type ReactNode } from 'react'
-import { Button, IconLoadingOutlineRegular, InfoTip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconLoadingOutlineRegular, InfoTip, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { AccountFailure } from '../types.ts'
 import type { PlatformInjected } from './platform-state.ts'
@@ -51,8 +51,10 @@ export function PlatformPagination({ page, pages, total, busy, onPage, t }: Prop
   busy: boolean
   onPage: (page: number) => void
 }) {
-  if (pages <= 1 && page === 1) return total > 0 ? <span className={css.metadata}>{t('recordCount', { total: String(total) })}</span> : null
+  const totalLabel = formatCompactNumber(total)
+  const totalTitle = total >= 1_000 ? formatGroupedNumber(total) : undefined
+  if (pages <= 1 && page === 1) return total > 0 ? <span className={css.metadata} title={totalTitle}>{t('recordCount', { total: totalLabel })}</span> : null
   return <div className={css.pagination}><Button variant="outline" size="sm" disabled={busy || page <= 1} onClick={() => { onPage(page - 1) }}>{t('usagePrevious')}</Button>
-    <span>{t('usagePage', { page: String(page), pages: String(Math.max(1, pages)), total: String(total) })}</span>
+    <span title={totalTitle}>{t('usagePage', { page: formatCompactNumber(page), pages: formatCompactNumber(Math.max(1, pages)), total: totalLabel })}</span>
     <Button variant="outline" size="sm" disabled={busy || page >= pages} onClick={() => { onPage(page + 1) }}>{t('usageNext')}</Button></div>
 }

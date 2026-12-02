@@ -160,6 +160,18 @@ describe('platform account UI', () => {
     expect(screen.getByText(zh.totalCost).parentElement?.textContent).toBe(zh.totalCost + '3,257.95')
     expect(screen.getByRole('navigation', { name: zh.accountActions })).toBeTruthy()
   })
+  it('abbreviates large todayRequests counts while keeping quota amounts exact', () => {
+    account({
+      status: 'signed-in',
+      profile: { id: '7' as Sub2apiUserId, name: 'Example', email: 'user@example.com', balance: 95957.2563 },
+      usage: { todayRequests: 3_000, todayCost: 18.4766, totalRequests: 10_000, totalCost: 3257.9524 },
+    })
+    const requests = screen.getByText(zh.todayRequests).nextElementSibling
+    expect(requests?.textContent).toBe('3K')
+    expect(requests?.getAttribute('title')).toBe('3,000')
+    expect(screen.getByText(zh.balance).nextElementSibling?.textContent).toBe('95,957.26')
+  })
+
   it('closes account sign-in after authentication even before model setup', () => {
     account({ status: 'signed-in' }, zh, true)
     expect(screen.queryByRole('dialog')).toBeNull()

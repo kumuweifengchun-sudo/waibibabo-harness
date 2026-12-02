@@ -116,7 +116,7 @@ Gemini 原生请求接近输入预算时，会使用该线路和分组密钥调�
 <a id="model-experience"></a>
 ## 模型体验
 
-无，因为这些账号页面和生图操作不进入 Agent 对话，不新增工具、提示词、Session 事件或工具结果。协议选择决定现有对话请求的序列化方式，生图由用户在独立面板提交。
+当 Host 同时组合 `tools`、`fs` 与 `workingDirectory` 时，此包会按通用设置中的“媒体生成功能”开关（默认均开启，保存在本机 `sub2api-account/connection` 记录中）动态注册 `list_media_models`、`generate_image` 和 `generate_video` 对话工具与侧栏入口，并在存在 `systemPrompt` 时附加对应使用说明。生图复用已授权的 OpenAI、Grok 或复合分组（支持参考图编辑，OpenAI/Grok 默认优先走异步生图并在网关未开启异步存储时自动回退同步），视频生成支持 MiniMax H3 系列并在工具内轮询等待直至完成；结果自动落盘到当前工作区（默认 `generated/`），并通过 `tool.call.toolview` 卡片在对话内展示图片画廊或内嵌 HTML5 视频播放器，同时视频与后台生图任务单号仍写入共享任务记录以便在侧栏面板续查。协议选择决定现有对话请求的序列化方式，账号页与账单页操作不进入 Agent 对话。
 
 #### KV Cache 影响
 

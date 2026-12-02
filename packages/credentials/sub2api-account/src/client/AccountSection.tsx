@@ -1,8 +1,8 @@
 /** Account forms and balance views rendered from the Host's safe snapshot. */
 import { useId, useState } from 'react'
-import { Button, Input, Modal, IconUserOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, IconUserOutlineMedium, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { FactoryComponentPropsOf, HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { AccountConnectionView, AccountView, ModelLimits, ModelProtocolChoice, ModelTransport, Sub2apiGroupId, UsageQuery } from '../types.ts'
+import type { AccountConnectionView, AccountView, MediaFeaturesView, ModelLimits, ModelProtocolChoice, ModelTransport, Sub2apiGroupId, UsageQuery } from '../types.ts'
 import type { PlatformResult, RegistrationId, RegistrationInput, RegistrationOptions } from '../types.ts'
 import { RegistrationForm } from './RegistrationForm.tsx'
 import { PlatformHelp, PlatformPanel } from './PlatformCommon.tsx'
@@ -32,6 +32,7 @@ export interface AccountInjected {
   signOut: () => Promise<void>
   refresh: () => Promise<void>
   setAccountOrigin: (origin: string | null) => Promise<void>
+  setMediaFeatures: (features: MediaFeaturesView) => Promise<void>
   selectGroup: (group: Sub2apiGroupId) => Promise<void>
   setGroupVisibility: (group: Sub2apiGroupId, visible: boolean) => Promise<void>
   showLogin: (visible: boolean) => void
@@ -167,7 +168,7 @@ export function AccountContent({ t, useAccount, signIn, start, verify, cancel, r
       <div className={css.metrics}>
         <div><span>{t('balance')}</span><strong>{view.profile === null ? '—' : quota(view.profile.balance)}</strong></div>
         <div><span>{t('todayCost')}</span><strong>{view.usage === null ? '—' : quota(view.usage.todayCost)}</strong></div>
-        <div><span>{t('todayRequests')}</span><strong>{view.usage === null ? '—' : view.usage.todayRequests.toLocaleString('zh-CN')}</strong></div>
+        <div><span>{t('todayRequests')}</span><strong title={view.usage !== null && view.usage.todayRequests >= 1_000 ? formatGroupedNumber(view.usage.todayRequests) : undefined}>{view.usage === null ? '—' : formatCompactNumber(view.usage.todayRequests)}</strong></div>
         <div><span>{t('totalCost')}</span><strong>{view.usage === null ? '—' : quota(view.usage.totalCost)}</strong></div>
       </div>
       {view.balanceStale && <p className={css.error} role="status">{t('balanceStale')}</p>}

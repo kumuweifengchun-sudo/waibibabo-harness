@@ -15,6 +15,9 @@ export function ImagePanelIcon({ size }: PropsRuntime<'sidebar.panellist'>) { re
 /** @param props - Current account, image draft and explicit generation action. @returns native image generation page. */
 export function ImagePanel(props: PlatformProps) {
   const account = props.useAccount(value => value.view)
+  if (account?.mediaFeatures?.imageGenerationEnabled === false) {
+    return <div className={css.page}><section className={styles.page}><p className={css.muted}>{props.t('mediaFeatureImageDisabled')}</p></section></div>
+  }
   return account?.status === 'signed-in' ? <ImageContent key={account.profile?.id} {...props} />
     : <div className={css.page}><PlatformLogin {...props} /></div>
 }

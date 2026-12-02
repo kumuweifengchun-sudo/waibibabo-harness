@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { IconDatabaseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TurnTokenUsage } from '../contract/chat-nodes.ts'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
-import { formatCacheHitPercent, formatExactTokens, formatTokens } from './token-format.ts'
+import { exactTokenTitle, formatCacheHitPercent, formatTokens } from './token-format.ts'
 import { useStatDialog } from './stat-dialog.ts'
 import css from './TurnUsagePanel.module.css'
 import dialogCss from './stat-dialog.module.css'
@@ -17,10 +17,6 @@ export interface TurnUsagePanelProps {
 
 function formatCompactCount(value: number, t: ChatViewSlotProps['t']): string {
   return t('message.turnUsage.count', { count: formatTokens(value, t) })
-}
-
-function formatExactCount(value: number, t: ChatViewSlotProps['t']): string {
-  return t('message.turnUsage.count', { count: formatExactTokens(value, t) })
 }
 
 /**
@@ -62,7 +58,7 @@ export function TurnUsagePanel({ usage, t }: TurnUsagePanelProps) {
               <IconDatabaseOutlineRegular />
               {t('message.turnUsage.title')}
             </span>
-            <span className={dialogCss.titleValue}>{formatExactCount(usage.totalTokens, t)}</span>
+            <span className={dialogCss.titleValue} title={exactTokenTitle(usage.totalTokens, t)}>{total}</span>
           </div>
           <div className={dialogCss.titleRule} aria-hidden />
           <dl className={dialogCss.details} data-turn-usage-details>
@@ -79,25 +75,25 @@ export function TurnUsagePanel({ usage, t }: TurnUsagePanelProps) {
               </>
             )}
             <dt>{t('message.turnUsage.input')}</dt>
-            <dd>{formatExactCount(usage.uncachedInputTokens, t)}</dd>
+            <dd title={exactTokenTitle(usage.uncachedInputTokens, t)}>{formatCompactCount(usage.uncachedInputTokens, t)}</dd>
             {usage.cacheReadTokens !== undefined && (
               <>
                 <dt>{t('message.turnUsage.cacheRead')}</dt>
-                <dd>{formatExactCount(usage.cacheReadTokens, t)}</dd>
+                <dd title={exactTokenTitle(usage.cacheReadTokens, t)}>{formatCompactCount(usage.cacheReadTokens, t)}</dd>
               </>
             )}
             {usage.cacheWriteTokens !== undefined && (
               <>
                 <dt>{t('message.turnUsage.cacheWrite')}</dt>
-                <dd>{formatExactCount(usage.cacheWriteTokens, t)}</dd>
+                <dd title={exactTokenTitle(usage.cacheWriteTokens, t)}>{formatCompactCount(usage.cacheWriteTokens, t)}</dd>
               </>
             )}
             <dt>{t('message.turnUsage.output')}</dt>
             <dd>
-              {formatExactCount(usage.outputTokens, t)}
+              <span title={exactTokenTitle(usage.outputTokens, t)}>{formatCompactCount(usage.outputTokens, t)}</span>
               {usage.reasoningTokens !== undefined && (
-                <span className={dialogCss.reasoning}>
-                  {t('message.turnUsage.reasoning', { tokens: formatExactCount(usage.reasoningTokens, t) })}
+                <span className={dialogCss.reasoning} title={exactTokenTitle(usage.reasoningTokens, t)}>
+                  {t('message.turnUsage.reasoning', { tokens: formatCompactCount(usage.reasoningTokens, t) })}
                 </span>
               )}
             </dd>
