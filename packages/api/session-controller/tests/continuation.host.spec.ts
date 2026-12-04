@@ -17,7 +17,7 @@ function fold(events: readonly SessionEvent[]) {
 }
 const events = (reason: TurnEndReason) => turn(reason).map(entry => entry.event)
 
-it.each(['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE', 'STREAM_CLOSED'])(
+it.each(['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE', 'STREAM_CLOSED', 'INVALID_TOOL_ARGUMENTS'])(
   'offers a manual new turn after %s independently of automatic retries', (code) => {
     expect(definition.wire.view(fold(events(failed(code))))).toBe(5)
   },
@@ -30,9 +30,21 @@ it.each(['AUTH', 'QUOTA', 'ACCOUNT_QUOTA', 'MISSING_CREDENTIAL', 'INVALID_CREDEN
 )
 it.each<TurnEndReason>([
   { kind: 'completed' }, { kind: 'max-tokens' }, { kind: 'blocked' },
-  { kind: 'interrupted' }, { kind: 'forked' }, { kind: 'aborted', reason: { kind: 'user' } },
+  { kind: 'interrupted' }, { kind: 'forked' },
+  { kind: 'aborted', reason: { kind: 'parent' } },
+  { kind: 'aborted', reason: { kind: 'disposed' } },
 ])('leaves a $kind turn unchanged', (reason) => {
   expect(definition.wire.view(fold(events(reason)))).toBeNull()
+})
+
+it('offers manual continuation after a user-initiated stop even without a failed attempt', () => {
+  const aborted = events({ kind: 'aborted', reason: { kind: 'user' } })
+  expect(definition.wire.view(fold(aborted))).toBe(5)
+  // Cancelling after an assistant message or during tool execution has no failedAttempt,
+  // yet still keeps admitted human work and remains continuable.
+  expect(definition.wire.view(fold(aborted.filter(event => event.type !== 'assistant/attempt')))).toBe(5)
+  // Cancelling before any human message was admitted does not offer continuation.
+  expect(definition.wire.view(fold(aborted.filter(event => event.type !== 'user/message')))).toBeNull()
 })
 
 it('requires admitted human input and a failed settlement in the last step', () => {
@@ -112,7 +124,7 @@ it('publishes a complete-log result independently of the visible page and releas
   expect(ctx.sessionProjections.snapshot(session).values.conversationContinuation).toBe(ending)
   expect(changed.mock.calls.map(([, key, value]) => [key, value])).toEqual([['conversationContinuation', null], ['conversationContinuation', ending]])
   expect(ctx.sessionProjections.checkpoint(session).conversationContinuation)
-    .toEqual({ ver: 4, seq: ending, val: { admitted: false, failedAttempt: false, ending } })
+    .toEqual({ ver: 5, seq: ending, val: { admitted: false, failedAttempt: false, ending } })
   session.append('turn/start', { turn: 2 })
   expect(ctx.sessionProjections.snapshot(session).values.conversationContinuation).toBeNull()
   expect(changed).toHaveBeenCalledTimes(3)
@@ -128,12 +140,12 @@ it('restores valid, absent and outdated checkpoints through the registry', async
   await ctx.sessionProjections.register(definition)
   const session = ctx.sessions.create(brandString<SessionId>('restored'))
   const log = events(failed('SERVER'))
-  const checkpoint = { conversationContinuation: { ver: 4, seq: SessionSeq(2), val: fold(log.slice(0, 3)) } }
+  const checkpoint = { conversationContinuation: { ver: 5, seq: SessionSeq(2), val: fold(log.slice(0, 3)) } }
   const restore = (rows: typeof checkpoint | Record<string, never>, tail: readonly SessionEvent[], base: number) =>
     ctx.sessionProjections.restore(rows, tail, SessionLogOffset(base), session.header, session.inheritedEventCount)
   expect(restore(checkpoint, log.slice(3), 3).snapshot.values.conversationContinuation).toBe(5)
   expect(restore({}, log, 0).snapshot.values.conversationContinuation).toBe(5)
-  const outdated = { conversationContinuation: { ...checkpoint.conversationContinuation, ver: 3 } }
+  const outdated = { conversationContinuation: { ...checkpoint.conversationContinuation, ver: 4 } }
   expect(restore(outdated, log, 0).snapshot.values.conversationContinuation).toBe(5)
   expect(() => restore(outdated, log.slice(3), 3)).toThrow('re-read from seq 0')
   expect(() => restore({}, log.slice(3), 3)).toThrow('re-read from seq 0')

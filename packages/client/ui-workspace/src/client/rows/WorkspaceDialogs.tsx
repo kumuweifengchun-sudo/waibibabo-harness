@@ -1,6 +1,6 @@
 /** Workspace rename and removal dialogs, keyed by their captured request. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, IconFolderCloseRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconFolderCloseRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { DirectoryFlowOwnerProps, WorkspaceActionRequest, WorkspaceBrowserProps } from '../contract/slots.ts'
 import css from './WorkspaceBrowser.module.css'

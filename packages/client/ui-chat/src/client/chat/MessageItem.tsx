@@ -1,19 +1,25 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { AttachmentId, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { UserTextFacts } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
-  Button, FileTypeIcon, IconBranchOutlineRegular, IconCloseOutlineRegular, InlineEditor, JsonBlock, StateDot, TextShimmer,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+  IconBranchOutlineRegular, JsonBlock, StateDot,
+  DisclosureRow, IconWarningOutlineRegular, IconWifiOffOutlineRegular, IconWifiOutlineRegular, InspectButton,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   ChatNodeOwnerProps, ChatNodeViewProps, ChatViewSlotProps, UserContentAttachment, UserContentData, UserContentInput,
 } from '../contract/slots.ts'
 import type { ModelRetryNode, TurnErrorNode, UserMessageNode } from '../contract/snapshot.ts'
-import { CompactionItem } from './CompactionItem.tsx'
+import { CommandStatusRow } from './CommandStatusRow.tsx'
+import { CompactionItem, type CompactionRowInjected } from './CompactionItem.tsx'
 import { ContextInjectionRow } from './ContextInjectionRow.tsx'
 import { MessageIconActions } from './MessageIconActions.tsx'
+import a11yCss from './accessibility.module.css'
+import {
+  UserMessageEditor,
+  type EditableAttachmentItem, type EditedUserMessageInput, type EditReferenceCandidate,
+} from './UserMessageEditor.tsx'
 import css from './MessageItem.module.css'
 
 const EMPTY_TEXT_FACTS: Readonly<Partial<UserTextFacts>> = {}
@@ -63,11 +69,26 @@ function failureMessage(
   return code === 'AUTH' ? t('message.failure.auth') : message
 }
 
-function ModelRetryItem({ node, active, t }: {
+/** The retry glyph: an empty model answer is a warning; other failures read as connection trouble. */
+function retryIcon(node: ModelRetryNode, failed: boolean): ReactNode {
+  if (node.failure.code === 'EMPTY_RESPONSE') return <IconWarningOutlineRegular />
+  return failed ? <IconWifiOffOutlineRegular /> : <IconWifiOutlineRegular />
+}
+
+function ModelRetryItem({ node, active, inFlight, failed, grouped, inspect, t }: {
   node: ModelRetryNode
+  /** The retry is waiting out its delay; the countdown runs. */
   active: boolean
+  /** The retried request is in flight; the row still reads as retrying, without a countdown. */
+  inFlight: boolean
+  failed: boolean
+  /** Whether the row sits beside step-group headers and uses their type size. */
+  grouped: boolean
+  inspect: (() => void) | undefined
   t: ChatViewSlotProps['t']
 }) {
+  const [open, setOpen] = useState(false)
+  const toggle = useCallback(() => { setOpen(value => !value) }, [])
   // Anchor the host-scheduled delay to this browser's first render of the
   // retry node. Host event time and Date.now() may belong to different clocks.
   const deadline = useMemo(() => Date.now() + node.delayMs, [node.delayMs, node.seq])
@@ -99,7 +120,10 @@ function ModelRetryItem({ node, active, t }: {
     return () => { window.clearInterval(timer) }
   }, [active, deadline])
 
-  const label = active
+  // The row keeps one retrying state from the delay through the in-flight request, so the label and
+  // shimmer do not flip to the settled text for the frames between two attempts.
+  const retrying = active || inFlight
+  const label = retrying
     ? t('message.retry.active')
     : node.retryState === 'cancelled'
       ? t('message.retry.cancelled')
@@ -108,26 +132,33 @@ function ModelRetryItem({ node, active, t }: {
         : t('message.retry.scheduled')
   const seconds = active ? remainingSeconds : scheduledSeconds
 
+  const status = t('message.retry.status', { label, retry: node.retry, maximum, seconds })
+  const title = t('message.retry.title', { label, retry: node.retry, maximum })
+  const remaining = t('message.retry.countdown', { seconds })
   return (
-    <details className={css.retryRow} data-active={active || undefined}>
-      <summary className={css.retrySummary}>
-        <span className={css.retryText} role="status">
-          <TextShimmer active={active}>
-            {t('message.retry.status', { label, retry: node.retry, maximum, seconds })}
-          </TextShimmer>
-        </span>
-      </summary>
-      <div className={css.retryDetails}>
-        <div>
-          <span className={css.retryDetailLabel}>{t('message.retry.delay')}</span>
-          {t('duration.milliseconds', { milliseconds: Math.round(node.delayMs) })}
+    <div className={grouped ? css.retryBesideGroups : undefined} data-retry-row data-inspect-scope
+      data-active={retrying || undefined} data-failed={failed || undefined}>
+      <span className={a11yCss.visuallyHidden} role="status" aria-atomic="true">{status}</span>
+      <DisclosureRow icon={retryIcon(node, failed)} title={title}
+        rowClassName={css.retryRow} leadingClassName={css.retryLeading} titleClassName={css.retryTitle}
+        running={retrying} open={open} expandable expandOnRowClick keepContentWhenOpen onToggle={toggle}
+        collapsedContent={<>
+          <span className={css.retrySeparator} data-shimmer-decoration aria-hidden />
+          <span className={css.retryProgress}>{remaining}</span>
+        </>}>
+        <div className={css.retryDetails}>
+          <div>
+            <span className={css.retryDetailLabel}>{t('message.retry.delay')}</span>
+            {t('duration.milliseconds', { milliseconds: Math.round(node.delayMs) })}
+          </div>
+          <div>
+            <span className={css.retryDetailLabel}>{t('message.retry.failure')}</span>
+            {failureMessage(node.failure.message, node.failure.code, t)}
+          </div>
         </div>
-        <div>
-          <span className={css.retryDetailLabel}>{t('message.retry.failure')}</span>
-          {failureMessage(node.failure.message, node.failure.code, t)}
-        </div>
-      </div>
-    </details>
+        {inspect !== undefined && <InspectButton label={t('message.retry.inspect')} onClick={inspect} />}
+      </DisclosureRow>
+    </div>
   )
 }
 
@@ -325,22 +356,20 @@ export function PendingSubmissionBubble({ submission, loadImage, renderFactorySl
   )
 }
 
-interface EditableAttachmentItem {
-  readonly attachmentId: AttachmentId
-  readonly label: string
-  readonly image?: ImageAttachmentRef
-}
-
-export interface EditedUserMessageInput {
-  readonly text: string
-  readonly retainedAttachmentIds: readonly AttachmentId[]
-}
+export type { EditedUserMessageInput, EditReferenceCandidate } from './UserMessageEditor.tsx'
 
 export interface UserMessageNodeInjected {
   editMessage?: (seq: number, input: EditedUserMessageInput) => Promise<string | null>
+  searchEditReferences?: (
+    trigger: '@' | '/',
+    query: string,
+    quoted: boolean,
+    signal: AbortSignal,
+  ) => Promise<readonly EditReferenceCandidate[]>
+  resolveEditFileMention?: (file: File, isDirectory: boolean) => { mention: string; label: string } | undefined
 }
 
-function editableAttachmentsOf(content: readonly unknown[]): EditableAttachmentItem[] {
+function editableAttachmentsOf(content: readonly unknown[], t: ChatViewSlotProps['t']): EditableAttachmentItem[] {
   const items: EditableAttachmentItem[] = []
   let imageIndex = 0
   for (const block of content) {
@@ -350,12 +379,13 @@ function editableAttachmentsOf(content: readonly unknown[]): EditableAttachmentI
       const image = (candidate as UserImage).attachment
       items.push({
         attachmentId: image.attachmentId,
-        label: image.name ?? `image-${String(imageIndex)}.png`,
+        label: image.name ?? `${t('message.edit.image')} ${String(imageIndex)}`,
+        bytes: image.bytes,
         image,
       })
     } else if (candidate.type === 'file' && candidate.attachment !== undefined) {
       const file = (candidate as UserFile).attachment
-      items.push({ attachmentId: file.attachmentId, label: file.name })
+      items.push({ attachmentId: file.attachmentId, label: file.name, bytes: file.bytes })
     }
   }
   return items
@@ -369,7 +399,8 @@ function editableAttachmentsOf(content: readonly unknown[]): EditableAttachmentI
  * bubble without asking for it.
  */
 export const UserMessageNodeView = memo(function UserMessageNodeView({
-  node, renderFactorySlot, loadImage, renderSlotChain, t, useAccess, editMessage,
+  node, renderFactorySlot, loadImage, renderSlotChain, t, useAccess,
+  editMessage, searchEditReferences, resolveEditFileMention,
 }: ChatNodeViewProps<'user' | 'steering'> & UserMessageNodeInjected & {
   /** Bound by the `user` keyed registration, the only entry that declares the seat. */
   renderSlotChain: PropsRenderSlots<'conversation.chat.user.before'>['renderSlotChain']
@@ -377,104 +408,29 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
   const data = node.data
   const forkAllowed = useAccess('session/fork')
   const promptAllowed = useAccess('session/prompt')
+  const uploadAllowed = useAccess('fileUploads/upload') !== false
   const canEdit = node.kind === 'user' && editMessage !== undefined && forkAllowed && promptAllowed
   const initialParts = useMemo(() => contentParts(data.content), [data.content])
-  const initialAttachments = useMemo(() => editableAttachmentsOf(data.content), [data.content])
+  const initialAttachments = useMemo(() => editableAttachmentsOf(data.content, t), [data.content, t])
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [retained, setRetained] = useState<readonly EditableAttachmentItem[]>([])
-  const [submitting, setSubmitting] = useState(false)
-  const submittingRef = useRef(false)
-  const [error, setError] = useState<string | null>(null)
 
-  const openEditor = (): void => {
-    setDraft(initialParts.text)
-    setRetained(initialAttachments)
-    setError(null)
-    setEditing(true)
-  }
-
-  const cancelEditor = (): void => {
-    if (submittingRef.current) return
-    setEditing(false)
-    setError(null)
-  }
-
-  const submitEdit = async (): Promise<void> => {
-    if (submittingRef.current || editMessage === undefined) return
-    if (draft.trim() === '' && retained.length === 0) return
-    submittingRef.current = true
-    setSubmitting(true)
-    setError(null)
-    try {
-      const failure = await editMessage(data.seq, {
-        text: draft,
-        retainedAttachmentIds: retained.map(item => item.attachmentId),
-      })
-      if (failure !== null) {
-        setError(failure)
-        return
-      }
-      setEditing(false)
-    } finally {
-      submittingRef.current = false
-      setSubmitting(false)
-    }
-  }
-
-  if (editing) {
-    const canSubmit = !submitting && (draft.trim() !== '' || retained.length > 0)
+  if (editing && editMessage !== undefined) {
     return (
-      <div className={css.userRow} data-editing-user-message="">
-        <div className={css.editCard}>
-          {retained.length > 0 && (
-            <div className={css.editAttachments}>
-              {retained.map((item) => {
-                const previewUrl = item.image === undefined ? undefined : loadImage.peek?.(item.image)
-                return (
-                  <span key={item.attachmentId} className={css.editAttachmentChip} title={item.label}>
-                    {previewUrl !== undefined
-                      ? <img src={previewUrl} alt="" className={css.editAttachmentThumb} />
-                      : <FileTypeIcon path={item.label} className={css.editAttachmentIcon} />}
-                    <span className={css.editAttachmentName}>{item.label}</span>
-                    <button
-                      type="button"
-                      className={css.editAttachmentRemove}
-                      aria-label={t('message.edit.removeAttachment', { name: item.label })}
-                      disabled={submitting}
-                      onClick={() => {
-                        setRetained(current => current.filter(entry => entry.attachmentId !== item.attachmentId))
-                      }}
-                    >
-                      <IconCloseOutlineRegular size={12} />
-                    </button>
-                  </span>
-                )
-              })}
-            </div>
-          )}
-          <InlineEditor
-            value={draft}
-            label={t('message.edit.input')}
-            onChange={setDraft}
-            onSave={() => { void submitEdit() }}
-            onCancel={cancelEditor}
-            className={css.editInput ?? ''}
-          />
-          {error !== null && <p role="alert" className={css.editError}>{error}</p>}
-          <div className={css.editFooter}>
-            <span className={css.editHint}>{t('message.edit.filesUnchanged')}</span>
-            <div className={css.editActions}>
-              <Button variant="ghost" size="sm" disabled={submitting} onClick={cancelEditor}>
-                {t('message.edit.cancel')}
-              </Button>
-              <Button variant="primary" size="sm" disabled={!canSubmit} onClick={() => { void submitEdit() }}>
-                {t(submitting ? 'message.edit.sending' : 'message.edit.send')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <UserMessageEditor
+        initialText={initialParts.text}
+        initialAttachments={initialAttachments}
+        loadImage={loadImage}
+        uploadAllowed={uploadAllowed}
+        t={t}
+        onCancel={() => { setEditing(false) }}
+        onSubmit={async (input) => {
+          const failure = await editMessage(data.seq, input)
+          if (failure === null) setEditing(false)
+          return failure
+        }}
+        {...(searchEditReferences === undefined ? {} : { searchReferences: searchEditReferences })}
+        {...(resolveEditFileMention === undefined ? {} : { resolveFileMention: resolveEditFileMention })}
+      />
     )
   }
 
@@ -494,7 +450,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
           text={text}
           time={data.time}
           clock="start"
-          onEdit={canEdit ? openEditor : undefined}
+          onEdit={canEdit ? () => { setEditing(true) } : undefined}
           className={css.actions}
           t={t}
         />
@@ -518,8 +474,19 @@ export const ContextMessageNodeView = memo(function ContextMessageNodeView({ nod
 })
 
 /** Automatic compaction keyed Chat renderer. */
-export const CompactionNodeView = memo(function CompactionNodeView({ node, t }: ChatNodeViewProps<'compaction'>) {
-  return <CompactionItem node={node.data} t={t} />
+export const CompactionNodeView = memo(function CompactionNodeView({
+  node, openCompaction, useCompactionPreview, t,
+}: ChatNodeViewProps<'compaction'> & InjectFace<CompactionRowInjected>) {
+  const available = useCompactionPreview(value => value)
+  const data = node.data
+  if (data.kind === 'compaction-progress') {
+    const title = t('message.compaction.commandTitle')
+    if (data.status === 'running') return <CommandStatusRow title={title} state="running" summary={t('message.compaction.running')} body={null} t={t} />
+    const error = data.status === 'interrupted' ? t('message.taskStopped') : data.error
+    return <CommandStatusRow title={title} state={error === undefined ? 'ok' : 'error'} summary={error ?? t('command.done')}
+      body={error?.includes('\n') ? error : null} t={t} />
+  }
+  return <CompactionItem node={data} openCompaction={available ? openCompaction : undefined} t={t} />
 })
 
 /** Divider between a forked Session's inherited history and its own messages. */
@@ -537,9 +504,12 @@ export const InheritedHistoryNodeView = memo(function InheritedHistoryNodeView({
 })
 
 /** Correlated retry-chain keyed Chat renderer. */
-export const RetryNodeView = memo(function RetryNodeView({ node, t }: ChatNodeViewProps<'model-retry'>) {
-  const data = node.data
-  return <ModelRetryItem node={data.current} active={data.current.retryState === 'scheduled'} t={t} />
+export const RetryNodeView = memo(function RetryNodeView({ node, inspectRequest, stepRunsGrouped, t }: ChatNodeViewProps<'model-retry'>) {
+  const { current, failed, inFlight } = node.data
+  const inspect = useMemo(() => inspectRequest === undefined
+    ? undefined
+    : () => { inspectRequest(current.turn, current.step) }, [inspectRequest, current.turn, current.step])
+  return <ModelRetryItem node={current} active={current.retryState === 'scheduled'} inFlight={inFlight} failed={failed} grouped={stepRunsGrouped === true} inspect={inspect} t={t} />
 })
 
 /** Terminal turn-error keyed Chat renderer. */

@@ -13,8 +13,8 @@ import type { WorkspaceChangedFile, WorkspaceChangesSummary, WorkspaceFileDiff }
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as deliverables from '../src/index.ts'
 import {
-  changedFileUrl, changesDiffUrl, changesSummaryUrl, CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGED_FILES_PATH, isChangedFile, isChangesDiff,
-  isChangesEvent, isChangesSummary,
+  changedFileUrl, changesDiffUrl, changesRevertUrl, changesSummaryUrl, CHANGES_DIFF_PATH, CHANGES_OPEN_PATH, CHANGES_REVERT_PATH,
+  CHANGED_FILES_PATH, isChangedFile, isChangesDiff, isChangesEvent, isChangesRevertResult, isChangesSummary,
 } from '../src/changes.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -67,7 +67,11 @@ async function fixture() {
   }
   const diff = vi.fn(async (sessionId: SessionId, seq: number, index: number, _signal: AbortSignal) =>
     sessionId === 'owner' && seq === 9 && index === 0 ? comparison : undefined)
-  ctx.provide('workspaceChanges', { summary, diff })
+  const revert = vi.fn(async (sessionId: SessionId, seq: number, index: number | undefined, _signal: AbortSignal) =>
+    sessionId === 'owner' && seq === 9 && (index === undefined || index === 0)
+      ? { reverted: index === undefined ? 3 : 1, skipped: [] }
+      : undefined)
+  ctx.provide('workspaceChanges', { summary, diff, revert })
   const opener = vi.fn(async (_request: { path: string; action?: 'reveal' }, _signal: AbortSignal) => ({ opened: true as const }))
   const applications = vi.fn(async () => [{ id: 'player', name: 'Player', default: true, icon: null }])
   ctx.provide('sessionController', { workspacePathApplications: applications, openWorkspacePath: opener, workspaceDesktop: () => ({ name: 'desktop', available: true, fileManager: 'finder' }) } as never)
@@ -78,21 +82,22 @@ async function fixture() {
   const open = (query = '?sessionId=owner&seq=9&index=0') => handler.fetch(new Request(`http://localhost${CHANGES_OPEN_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   const read = (query = '?sessionId=owner&seq=9') => handler.fetch(new Request(`http://localhost${CHANGED_FILES_PATH}${query}`), connection.browserPeer)
   const compare = (query = '?sessionId=owner&seq=9&index=0') => handler.fetch(new Request(`http://localhost${CHANGES_DIFF_PATH}${query}`), connection.browserPeer)
+  const revertReq = (query = '?sessionId=owner&seq=9') => handler.fetch(new Request(`http://localhost${CHANGES_REVERT_PATH}${query}`, { method: 'POST' }), connection.browserPeer)
   return {
     browserPeer: connection.browserPeer, handler, applications, root, cwd, ctx, data, readEvent, open, read, compare, comparison, diff,
-    opener, outside, summary,
+    opener, outside, summary, revert, revertReq,
   }
 }
 
 describe('change summary route', () => {
-  it('serves the Host-held summary without its working directory, and 404 once it is gone', async () => {
-    const { read, data, summary } = await fixture()
+  it('serves the Host-held summary with the directory its paths are relative to, and 404 once it is gone', async () => {
+    const { read, data, summary, cwd } = await fixture()
     expect(changesSummaryUrl(brandString<SessionId>('owner'), 9)).toBe('api/changes.summary?sessionId=owner&seq=9')
     const response = await read()
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('no-store')
-    // The working directory and snapshot ids stay on the Host.
-    expect(await response.json()).toEqual({ turn: 1, total: 3, added: 3, deleted: 0, files: data.files })
+    // The snapshot ids stay on the Host.
+    expect(await response.json()).toEqual({ turn: 1, cwd, total: 3, added: 3, deleted: 0, files: data.files })
     expect((await read('?sessionId=owner&seq=8')).status).toBe(404)
     expect((await read('?sessionId=other&seq=9')).status).toBe(404)
     for (const bad of ['', '?seq=9', '?sessionId=owner', '?sessionId=owner&seq=x', '?sessionId=owner&seq=1.5']) {
@@ -193,14 +198,15 @@ describe('changed files native open route', () => {
     expect(isChangedFile({ path: 'a', display: '', added: 1, deleted: 2 })).toBe(false)
     expect(isChangedFile({ path: 'a', display: 'a', added: 1.5, deleted: 2 })).toBe(false)
     expect(isChangedFile([])).toBe(false)
-    expect(isChangesSummary({ turn: 1, total: 0, added: 0, deleted: 0, files: [] })).toBe(true)
-    expect(isChangesSummary({ turn: 1, total: 1, added: 1, deleted: 0, files: [{ path: 'a', display: 'a', added: 1, deleted: 0 }] })).toBe(true)
-    expect(isChangesSummary({ turn: '1', total: 0, added: 0, deleted: 0, files: [] })).toBe(false)
-    expect(isChangesSummary({ turn: 0, total: 0, added: 0, deleted: 0, files: [] })).toBe(false)
-    expect(isChangesSummary({ turn: 1, total: 1.5, added: 0, deleted: 0, files: [] })).toBe(false)
-    expect(isChangesSummary({ turn: 1, total: 0, files: [] })).toBe(false)
-    expect(isChangesSummary({ turn: 1, total: 0, added: 0, deleted: 'x', files: [] })).toBe(false)
-    expect(isChangesSummary({ turn: 1, total: 1, added: 1, deleted: 0, files: [{ path: 'a' }] })).toBe(false)
+    expect(isChangesSummary({ turn: 1, cwd: '/w', total: 0, added: 0, deleted: 0, files: [] })).toBe(true)
+    expect(isChangesSummary({ turn: 1, cwd: '/w', total: 1, added: 1, deleted: 0, files: [{ path: 'a', display: 'a', added: 1, deleted: 0 }] })).toBe(true)
+    expect(isChangesSummary({ turn: '1', cwd: '/w', total: 0, added: 0, deleted: 0, files: [] })).toBe(false)
+    expect(isChangesSummary({ turn: 0, cwd: '/w', total: 0, added: 0, deleted: 0, files: [] })).toBe(false)
+    expect(isChangesSummary({ turn: 1, cwd: '/w', total: 1.5, added: 0, deleted: 0, files: [] })).toBe(false)
+    expect(isChangesSummary({ turn: 1, cwd: '/w', total: 0, files: [] })).toBe(false)
+    expect(isChangesSummary({ turn: 1, cwd: '/w', total: 0, added: 0, deleted: 'x', files: [] })).toBe(false)
+    expect(isChangesSummary({ turn: 1, cwd: '/w', total: 1, added: 1, deleted: 0, files: [{ path: 'a' }] })).toBe(false)
+    expect(isChangesSummary({ turn: 1, total: 0, added: 0, deleted: 0, files: [] })).toBe(false)
     expect(isChangesSummary([])).toBe(false)
     expect(isChangesEvent({ turn: 1 })).toBe(true)
     expect(isChangesEvent({ turn: 1, extra: true })).toBe(true)
@@ -231,4 +237,33 @@ it('rejects an unsupported changed-file action before invoking the desktop', asy
   const { open, opener } = await fixture()
   expect((await open('?sessionId=owner&seq=9&index=0&action=remove')).status).toBe(400)
   expect(opener).not.toHaveBeenCalled()
+})
+
+describe('change revert route', () => {
+  it('reverts a single file or full turn, validates coordinates, and handles missing or failing turns', async () => {
+    const { revertReq, revert } = await fixture()
+    expect(changesRevertUrl(brandString<SessionId>('owner'), 9)).toBe('api/changes.revert?sessionId=owner&seq=9')
+    expect(changesRevertUrl(brandString<SessionId>('owner'), 9, 0)).toBe('api/changes.revert?sessionId=owner&seq=9&index=0')
+
+    const all = await revertReq()
+    expect(all.status).toBe(200)
+    expect(await all.json()).toEqual({ reverted: 3, skipped: [] })
+    expect(revert).toHaveBeenLastCalledWith('owner', 9, undefined, expect.any(AbortSignal))
+
+    const one = await revertReq('?sessionId=owner&seq=9&index=0')
+    expect(one.status).toBe(200)
+    expect(await one.json()).toEqual({ reverted: 1, skipped: [] })
+    expect(revert).toHaveBeenLastCalledWith('owner', 9, 0, expect.any(AbortSignal))
+
+    expect((await revertReq('?sessionId=owner&seq=9&index=99')).status).toBe(404)
+    expect((await revertReq('?sessionId=owner&seq=9&index=bad')).status).toBe(400)
+    expect((await revertReq('?sessionId=owner')).status).toBe(400)
+
+    revert.mockRejectedValueOnce(new Error('disk readonly'))
+    expect((await revertReq()).status).toBe(500)
+
+    expect(isChangesRevertResult({ reverted: 1, skipped: [] })).toBe(true)
+    expect(isChangesRevertResult({ reverted: -1, skipped: [] })).toBe(false)
+    expect(isChangesRevertResult({ reverted: 1, skipped: [1] })).toBe(false)
+  })
 })

@@ -6,6 +6,8 @@ The credential seam of [dsh-credentials](../../packages/credentials/credentials)
 
 Source: [`packages/credentials/credentials/src/index.ts`](../../packages/credentials/credentials/src/index.ts)
 
+The DeepSeek account grant is one such record; its sign-in, request credentials, and Platform session are documented in [account.md](account.md).
+
 ## Identity
 
 The desktop provider's `PlatformResult<T>` carries a display-safe value or an account failure category. `GatewayId`, `PaymentOrderId`, `SubscriptionPlanId`, `InvoiceId`, `InvoiceFileId`, `ImageOutputId`, `ImageReferenceId`, and `InvoiceRequestKey` are distinct branded strings. `GatewayView` lists administrator-advertised inference origins and the saved selection; account requests keep the configured OAuth origin. `ImageRequest` selects an authorized group independently of the chat group and optionally carries `ImageReference` files for editing, while `ImageResult` contains bounded image URLs or bytes. `AccountView.imageUploadLimits` exposes the Host-configured `ImageUploadLimits` for reference count and combined decoded bytes. `CheckoutView`, `OrderRequest`, `PaymentLaunch`, `PaymentOrder`, `OrderPage`, and `SubscriptionView` describe platform-owned prices, payment targets, orders and current subscriptions. `InvoiceRequest` carries application fields, evidence, an edit version and a stable retry key; `InvoiceView`, `InvoicePage`, `InvoiceQuote`, and `PlatformFile` expose owned applications, amounts and validated attachments. `PlatformPageQuery` never accepts a user id. Mutation failures with unknown outcomes are not retried automatically.
@@ -60,14 +62,6 @@ interface CredentialInfo {
 ## Change commits
 
 `credentials/reference-updated (ref)` fires after a committed change to a provider-managed source — a `set`, an `unset`, or an external edit observed in storage. Ambient process-environment changes are not observable and never emit. Consumers do not need the event (they re-resolve per operation); it exists for configuration surfaces refreshing a "configured" badge.
-
-## Embedded Platform credentials
-
-PlatformSession is a Host-only snapshot from getPlatformSession: origin names the configured Platform issuer and token contains its stored account credential. userId repeats the stable account ID from the most recent successful getProfile, and is null until one succeeds or when that profile carries no ID. The snapshot reuses that ID without issuing a profile request of its own, so an unknown ID leaves userId null instead of delaying the caller; a profile read whose stable ID first becomes available or changes notifies only Host subscribers using `watch(signal, true)`, which lets identity consumers re-read the snapshot. Consumers key persistent browser storage by origin and userId and fall back to temporary storage for null. Signed-out accounts and credentials changed during the credential read return no snapshot; a mismatched issuer fails. Native consumers own document invalidation when credentials change. This snapshot is excluded from account Remote API, AccountView, and AccountDetails.
-
-AccountDetails.balance projects recharge wallets in value and promotional wallets in bonusWallets, with independent currency and decimal balance strings. Failed queries contain no wallet arrays.
-
-Bonus notification queries return an AccountBonusBatch with the current Platform account id and eligible orders in server order. AccountBonusNotification retains the server message and expiry without projecting credentials. Acknowledgment carries the expected account id and order id; the Host refuses it after an account change. Both notification operations use the initiating UI language through x-client-locale, without a language query parameter.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -268,139 +262,188 @@ Host service backing the generated `ctx.remote.credentials` namespace. It carrie
 
 Source: [`packages/api/settings-controller/src/credentials.ts`](../../packages/api/settings-controller/src/credentials.ts)
 
-<a id="ctxdeepseekaccount--deepseekaccount"></a>
+<a id="ctxgithubaccount--githubaccount"></a>
 
-### `ctx.deepseekAccount` — `DeepSeekAccount`
+### `ctx.githubAccount` — `GitHubAccount`
 
-Account login, credentials, and client-safe Remote operations.
+Host service managing GitHub OAuth Device Flow / PAT credentials, repository listing, controlled Git push/clone/tag, GitHub Releases publishing, and chat tools.
 
 ```ts cordis-catalog
 /**
- * Read stored-account presence and the latest login attempt.
- * @returns a snapshot without credentials or PKCE secrets.
+ * Return the current GitHub access token for trusted in-process Host consumers (never sent to browsers).
+ * @returns access token when signed in, or `undefined`.
  */
-@Remote async getState(): Promise<AccountView>
+getAccessToken(): string | undefined
 
 /**
- * Query Platform profile independently of wallet balances.
- * A ready result whose stable profile ID first becomes available or changes notifies identity-enabled watch
- * consumers, so they re-read getPlatformSession; repeated IDs stay silent.
- * @param client - identity of the requesting UI for this call.
- * @returns profile outcome, or null if signed out or the grant changed during the query.
+ * Return the GitHub host served by this instance.
+ * @returns normalized GitHub hostname.
  */
-@Remote async getProfile(client: AccountClientMetadata): Promise<AccountDetails['profile'] | null>
+getHost(): string
 
 /**
- * Query Platform recharge and bonus wallet balances independently of profile data.
- * @param client - identity of the requesting UI for this call.
- * @returns balance outcome, or null if signed out or the grant changed during the query.
+ * Read the current display-safe GitHub account snapshot.
+ * @returns current sanitized account state.
  */
-@Remote getBalance(client: AccountClientMetadata): Promise<AccountDetails['balance'] | null>
+@Remote async getState(): Promise<GitHubAccountView>
 
 /**
- * Query unconsumed account notifications in server order without reading profile data.
- * @param client - identity of the requesting UI for this call; its language selects the server-authored message.
- * @returns notifications with their next query delay, or null if signed out or the grant changed during the query.
+ * Start a GitHub OAuth Device Flow sign-in challenge and poll for completion in the background.
+ * @returns updated account view carrying `userCode` and `verificationUri`.
  */
-@Remote async getNotifications(client: AccountClientMetadata): Promise<AccountNotificationBatch | null>
+@Remote async startDeviceFlow(): Promise<GitHubAccountView>
 
 /**
- * Query localized content of a notification, including one already consumed.
- * @param id - notification whose content is requested.
- * @param client - identity of the requesting UI; its language selects the localized content.
- * @returns content without changing consumption, or null if signed out or the grant changed.
+ * Cancel an active Device Flow sign-in challenge.
+ * @returns settled account view.
  */
-@Remote async getNotificationContent(id: AccountNotificationId, client: AccountClientMetadata): Promise<AccountNotification | null>
+@Remote async cancelSignIn(): Promise<GitHubAccountView>
 
 /**
- * Report a notification interaction; the backend decides consumption.
- * @param id - notification the user interacted with.
- * @param event - displayed frame, non-dismiss action click, or explicit dismissal.
- * @param client - identity of the requesting UI for this call.
- * @returns true once the server accepts the event; false if signed out or credentials changed during the call.
+ * Sign in with a GitHub Personal Access Token after validating it against `/user`.
+ * @param token - user-supplied GitHub Personal Access Token.
+ * @returns updated account view.
  */
-@Remote async reportNotificationEvent(id: AccountNotificationId, event: AccountNotificationEvent, client: AccountClientMetadata): Promise<boolean>
+@Remote async signInWithToken(token: string): Promise<GitHubAccountView>
 
 /**
- * Remove an inference-rejected token only while it still matches the stored login.
- * @param token - token captured by the rejected inference request.
- * @returns after matching credentials are removed and the expiry notification is emitted.
+ * Re-verify the stored token with GitHub and refresh profile metadata and scopes.
+ * @returns updated account view.
  */
-async rejectToken(token: string): Promise<void>
+@Remote async refreshProfile(): Promise<GitHubAccountView>
 
 /**
- * Read existing login identity without creating a device or returning credentials.
- * @returns optional device/account identifiers and the provider's OS version string.
+ * Sign out and delete the locally stored GitHub credential record.
+ * @returns signed-out account view.
  */
-async getDeviceIdentity(): Promise<{ deviceId?: string; userId?: AccountUserId; osVersion: string }>
+@Remote async signOut(): Promise<GitHubAccountView>
 
 /**
- * Read credentials for the configured embedded-page origin, bound to their account environment, and
- * pair them with the account ID from the last successful profile read; no profile request is made.
- * @returns a Host-only snapshot, or null while signed out or when the credential changed during the read.
+ * List repositories accessible to the signed-in GitHub account.
+ * @param input - optional filter and pagination options.
+ * @param signal - optional request cancellation signal.
+ * @returns paginated repository list.
  */
-async getPlatformSession(): Promise<PlatformSession | null>
+@Remote async listRepositories( input: GitHubListReposInput, signal?: AbortSignal, ): Promise<GitHubResult<GitHubRepositoryPage>>
 
 /**
- * Resolve a credential only for the inference origin allowed by the provider.
- * @param url - actual request destination or API base URL.
- * @returns stored token, or undefined for other origins or a signed-out account.
+ * List branches of one GitHub repository.
+ * @param owner - repository owner login.
+ * @param repo - repository name.
+ * @param signal - optional cancellation signal.
+ * @returns repository branches.
  */
-async resolveToken(url: string): Promise<string | undefined>
+@Remote async listBranches( owner: string, repo: string, signal?: AbortSignal, ): Promise<GitHubResult<readonly GitHubBranch[]>>
 
 /**
- * Join an active attempt or start browser authorization.
- * @param client - identity of the requesting UI; a new attempt captures it, and joining retains the original attempt's identity.
- * @param callbackOrigin - browser-accessible loopback HTTP origin, including any SSH local port.
- * @param loginSource - initiating UI, used to return from a failed exchange.
- * @returns the initial snapshot without waiting for browser approval.
+ * Inspect a local Git checkout to determine its branch, GitHub remote, and unpushed commits.
+ * @param repoDir - absolute directory path to inspect.
+ * @param signal - optional cancellation signal.
+ * @returns structured local Git checkout status.
  */
-@Remote async startSignIn(client: AccountClientMetadata, callbackOrigin: string, loginSource: 'web' | 'desktop'): Promise<AccountView>
+@Remote async inspectLocalRepo(repoDir: string, signal?: AbortSignal): Promise<GitHubResult<GitHubLocalRepoStatus>>
 
 /**
- * Cancel only the named attempt; committing attempts settle before returning.
- * @param attemptId - attempt identity from this Host.
- * @returns state after cancellation or an already-started commit.
+ * Clone a GitHub repository into a local parent directory and optionally register it as a workspace.
+ * @param input - clone parameters.
+ * @param signal - optional cancellation signal.
+ * @returns cloned local directory path and optional registered workspace id.
  */
-@Remote async cancelSignIn(attemptId: SignInAttemptId): Promise<AccountView>
+@Remote async cloneRepository(input: GitHubCloneInput, signal?: AbortSignal): Promise<GitHubResult<GitHubCloneResult>>
 
 /**
- * Remove the local grant while retaining API keys; the provider revokes it in the background.
- * @param client - identity of the requesting UI, captured for the background revocation retries.
- * @returns the signed-out state after local removal; remote failures never restore the grant.
+ * Push a local branch to an authorized GitHub remote using ephemeral OAuth credentials.
+ * @param input - push options.
+ * @param signal - optional cancellation signal.
+ * @returns push result summary.
  */
-@Remote signOut(client: AccountClientMetadata): Promise<AccountView>
+@Remote async pushBranch(input: GitHubPushInput, signal?: AbortSignal): Promise<GitHubResult<GitHubPushResult>>
 
 /**
- * Inspect running work before sign-out.
- * @returns whether a running task's latest request uses the account route; false when the optional agents service is absent.
+ * Create a local Git tag and push it to an authorized GitHub remote.
+ * @param input - tag creation options.
+ * @param signal - optional cancellation signal.
+ * @returns tag creation result.
  */
-@Remote hasRunningAccountTasks(): boolean
+@Remote async createAndPushTag( input: GitHubCreateTagInput, signal?: AbortSignal, ): Promise<GitHubResult<GitHubCreateTagResult>>
 
 /**
- * Subscribe to live credential expiry without replay.
- * @param signal - subscription lifetime; provider disposal also ends it.
- * @returns expiry notifications emitted during the subscription.
+ * List recent releases for a GitHub repository.
+ * @param owner - repository owner login.
+ * @param repo - repository name.
+ * @param signal - optional cancellation signal.
+ * @returns recent releases list.
  */
-@Remote({ mode: 'stream' }) async *watchExpiry(signal: AbortSignal): AsyncIterable<'session-expired'>
+@Remote async listReleases( owner: string, repo: string, signal?: AbortSignal, ): Promise<GitHubResult<readonly GitHubRelease[]>>
 
 /**
- * Subscribe to ordered updates including a complete initial snapshot.
- * @param signal - subscription lifetime; ending it never cancels login.
- * @param includeIdentityChanges - also notify when cached Platform identity changes; defaults to false.
- * @returns complete state with snapshot or credentials-changed event type; credential changes take priority when updates coalesce.
+ * Ask GitHub to auto-generate release notes for a tag and target branch/commit.
+ * @param input - release-note generation options.
+ * @param signal - optional cancellation signal.
+ * @returns generated release name and Markdown body.
  */
-watch(signal: AbortSignal, includeIdentityChanges: boolean = false): AsyncIterable<AccountUpdate>
+@Remote async generateReleaseNotes( input: GitHubGenerateNotesInput, signal?: AbortSignal, ): Promise<GitHubResult<GitHubGeneratedNotes>>
 
 /**
- * Stream account state without the Host-only identity subscription option.
- * @param signal - subscription lifetime.
- * @returns initial state, login progress, and credential-change updates.
+ * Create a GitHub release and optionally upload local build assets.
+ * @param input - release metadata and optional local asset file paths.
+ * @param signal - optional cancellation signal.
+ * @returns created release and uploaded assets.
  */
-@Remote({ name: 'watch', mode: 'stream' }) watchState(signal: AbortSignal): AsyncIterable<AccountUpdate>
+@Remote async createRelease( input: GitHubCreateReleaseInput, signal?: AbortSignal, ): Promise<GitHubResult<GitHubCreateReleaseResult>>
+
+/**
+ * List GitHub Actions workflows configured in one repository.
+ * @param owner - repository owner login.
+ * @param repo - repository name.
+ * @param signal - optional cancellation signal.
+ * @returns list of workflows.
+ */
+@Remote async listWorkflows( owner: string, repo: string, signal?: AbortSignal, ): Promise<GitHubResult<readonly GitHubWorkflow[]>>
+
+/**
+ * Trigger a GitHub Actions `workflow_dispatch` event.
+ * @param input - workflow id/file, git ref, and optional input parameters.
+ * @param signal - optional cancellation signal.
+ * @returns dispatch confirmation.
+ */
+@Remote async dispatchWorkflow( input: GitHubDispatchWorkflowInput, signal?: AbortSignal, ): Promise<GitHubResult<GitHubDispatchWorkflowResult>>
+
+/**
+ * List recent GitHub Actions workflow runs for a repository or workflow.
+ * @param input - repository and optional filters.
+ * @param signal - optional cancellation signal.
+ * @returns recent workflow runs.
+ */
+@Remote async listWorkflowRuns( input: GitHubListWorkflowRunsInput, signal?: AbortSignal, ): Promise<GitHubResult<readonly GitHubWorkflowRun[]>>
+
+/**
+ * Inspect one workflow run along with its jobs, step statuses, and artifacts.
+ * @param owner - repository owner login.
+ * @param repo - repository name.
+ * @param runId - numeric workflow run ID.
+ * @param signal - optional cancellation signal.
+ * @returns run detail including jobs and artifacts.
+ */
+@Remote async getWorkflowRunDetail( owner: string, repo: string, runId: number, signal?: AbortSignal, ): Promise<GitHubResult<GitHubWorkflowRunDetail>>
+
+/**
+ * Download a GitHub Actions artifact ZIP archive to disk and optionally extract its files.
+ * @param input - repository, artifact id, output directory, and extract flag.
+ * @param signal - optional cancellation signal.
+ * @returns saved ZIP path and optional extracted file list.
+ */
+@Remote async downloadWorkflowArtifact( input: GitHubDownloadArtifactInput, signal?: AbortSignal, ): Promise<GitHubResult<GitHubDownloadArtifactResult>>
+
+/**
+ * Stream initial and subsequent sanitized GitHub account snapshots to connected clients.
+ * @param signal - Remote subscription cancellation signal.
+ * @returns async iterable of display-safe account snapshots.
+ */
+@Remote({ mode: 'stream' }) async *watch(signal: AbortSignal): AsyncIterable<GitHubAccountView>
 ```
 
-Source: [`packages/credentials/deepseek-account/src/index.ts`](../../packages/credentials/deepseek-account/src/index.ts)
+Source: [`packages/credentials/github-account/src/index.ts`](../../packages/credentials/github-account/src/index.ts)
 
 <a id="ctxsub2apiaccount--sub2apiaccount"></a>
 
@@ -409,11 +452,24 @@ Source: [`packages/credentials/deepseek-account/src/index.ts`](../../packages/cr
 Owns account credentials, browser attempts and the model routes they authorize.
 
 ```ts cordis-catalog
+/** Enable or disable WSS image and video generation features (sidebar panels and chat tools).
+ * @param features - Updated enablement flags persisted per device.
+ * @returns updated account view reflecting the active media feature flags.
+ */
+@Remote setMediaFeatures(features: MediaFeaturesView): Promise<AccountView>
+
 /** Save the device's account connection independently of model routes and login credentials.
  * @param origin - A configured account origin, or null for automatic detection.
  * @returns updated routing state; an unavailable manual selection stays saved for explicit repair.
  */
 @Remote setAccountOrigin(origin: string | null): Promise<AccountView>
+
+/**
+ * Issue a short-lived update-only session for the Electron main process; never exposed on Remote RPC.
+ * @param signal - Optional cancellation signal for the platform exchange.
+ * @returns Active platform origin and scoped update token, or null when signed out.
+ */
+async issueUpdateSession(signal?: AbortSignal): Promise<DesktopUpdateAuthSession | null>
 
 /** Read account state and restore available models after a Host restart.
  * @returns display-safe account state; query failures retain the stored login.
@@ -425,11 +481,18 @@ Owns account credentials, browser attempts and the model routes they authorize.
  */
 @Remote refresh(): Promise<AccountView>
 
-/** Select one server-authorized group; its credential never enters the client.
+/** Select one server-authorized group for inspection and overrides in settings without withdrawing other groups.
  * @param groupId - group from the current account snapshot.
- * @returns state after model discovery or its explicit failure.
+ * @returns state after switching the inspected group.
  */
 @Remote selectGroup(groupId: Sub2apiGroupId): Promise<AccountView>
+
+/** Show or hide one authorized group in conversation model pickers while keeping its settings editable.
+ * @param groupId - Group from the current account snapshot.
+ * @param visible - Whether models of this group appear in conversation pickers.
+ * @returns updated account state after re-registering visible providers.
+ */
+@Remote setGroupVisibility(groupId: Sub2apiGroupId, visible: boolean): Promise<AccountView>
 
 /** Set or remove the protocol override for a model in the current account's selected group.
  * @param groupId - Group shown when the client rendered the control.
@@ -447,11 +510,18 @@ Owns account credentials, browser attempts and the model routes they authorize.
  */
 @Remote setModelTransport(groupId: Sub2apiGroupId, model: string, transport: ModelTransport): Promise<AccountView>
 
-/** Save the allocation inherited by models without an override.
- * @param limits - Context budget and disjoint input/output caps.
+/** Save or reset the fallback allocation inherited by models without family, group, or model capacities.
+ * @param limits - Context budget and disjoint input/output caps, or null to restore deployment defaults.
  * @returns account state after persistence and model-registration refresh.
  */
-@Remote setModelLimits(limits: ModelLimits): Promise<AccountView>
+@Remote setModelLimits(limits: ModelLimits | null): Promise<AccountView>
+
+/** Set a group-wide allocation or restore automatic per-model capacities for one group.
+ * @param groupId - Group from the current account snapshot.
+ * @param limits - Explicit budgets shared by unoverridden models in this group, or null for automatic matching.
+ * @returns account state after saving and refreshing model metadata.
+ */
+@Remote setGroupLimitOverride(groupId: Sub2apiGroupId, limits: ModelLimits | null): Promise<AccountView>
 
 /** Set an individual allocation or restore inheritance for one current-group model.
  * @param groupId - Group shown when the client rendered the control.
@@ -640,6 +710,8 @@ Owns account credentials, browser attempts and the model routes they authorize.
 @Remote({ mode: 'stream' }) async *watch(signal: AbortSignal): AsyncIterable<AccountView>
 ```
 
+Types: [AccountView](account.md)
+
 Source: [`packages/credentials/sub2api-account/src/index.ts`](../../packages/credentials/sub2api-account/src/index.ts)
 
 <a id="ctxsub2apimedia--sub2apimedia"></a>
@@ -661,6 +733,13 @@ Only receipts issued under the current grant can be queried, including after a H
  * @returns the accepted task and its local persistence state.
  */
 @Remote submit(input: MediaSubmission): Promise<PlatformResult<MediaReceipt>>
+
+/** Submit an image or video task on behalf of an agent tool without contending with the UI panel lock.
+ * @param input - Media type and generation settings.
+ * @param signal - Cooperative cancellation for the submission request.
+ * @returns the accepted task and its local persistence state.
+ */
+submitForTool(input: MediaSubmission, signal?: AbortSignal): Promise<PlatformResult<MediaReceipt>>
 
 /** Read task history without querying a gateway.
  * @returns receipts retained under the current desktop grant.
@@ -753,57 +832,4 @@ Committed change to a provider-managed credential source: a `set`, an `unset`, o
 ```
 
 Source: [`packages/credentials/credentials/src/types.ts`](../../packages/credentials/credentials/src/types.ts)
-
-<a id="deepseek-account-events"></a>
-
-### `deepseek-account/*` events
-
-<a id="deepseek-accountmodel-sign-in-required--emit"></a>
-
-#### `deepseek-account/model-sign-in-required` — emit
-
-An account model request requires the user to sign in.
-
-```ts cordis-catalog
-/** An account model request requires the user to sign in.
- * @mode emit
- */
-'deepseek-account/model-sign-in-required'(): void
-```
-
-Source: [`packages/credentials/deepseek-account/src/types.ts`](../../packages/credentials/deepseek-account/src/types.ts)
-
-<a id="deepseek-accountsession-expired--emit"></a>
-
-#### `deepseek-account/session-expired` — emit
-
-Server rejection removed the current account credential; this notification is not replayed.
-
-```ts cordis-catalog
-/** Server rejection removed the current account credential; this notification is not replayed.
- * @mode emit
- */
-'deepseek-account/session-expired'(): void
-```
-
-Source: [`packages/credentials/deepseek-account/src/types.ts`](../../packages/credentials/deepseek-account/src/types.ts)
-
-<a id="deepseek-accountsigned-out--emit"></a>
-
-#### `deepseek-account/signed-out` — emit
-
-Local grant removal has completed.
-
-```ts cordis-catalog
-/** Local grant removal has completed.
- * @mode emit
- */
-'deepseek-account/signed-out'(): void
-```
-
-Source: [`packages/credentials/deepseek-account/src/index.ts`](../../packages/credentials/deepseek-account/src/index.ts)
 <!-- END GENERATED cordis-surface -->
-
-The account Service Definition exposes getState, getProfile, getBalance, getNotifications, getNotificationContent, reportNotificationEvent, startSignIn, cancelSignIn, signOut, watch, and Host-only resolveToken and getPlatformSession. The platform provider implements it with an AuthorizationFlow and a private GrantRecord. AccountView distinguishes stored presence from server validation; attempt IDs bind cancellation to one local flow. AccountUpdate carries a complete AccountView in state and a type of snapshot for initial or progress updates, or credentials-changed for credential writes and removal. Pending credential changes take priority over progress updates. See [the account package](../../packages/credentials/deepseek-account/README.md).
-
-`AccountClientMetadata` carries `version` from the caller’s `DSH_CLIENT_VERSION`, its active UI `locale`, and `timezoneOffsetSeconds` sampled when the operation begins. The offset is local time minus UTC in seconds: UTC+8 is `28800`. It contains no credentials. Login attempts retain their initiating metadata through exchange and cancellation; sign-out retains its metadata for revocation retries.

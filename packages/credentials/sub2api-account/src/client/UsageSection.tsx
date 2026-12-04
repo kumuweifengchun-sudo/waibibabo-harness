@@ -1,7 +1,7 @@
 /** Paginated platform usage and cost details, rendered without browser credentials. */
 import { useEffect, useState } from 'react'
-import { Button, Input, Modal, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, Modal, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { Sub2apiGroupId, UsageRecord } from '../types.ts'
 import type { AccountInjected } from './AccountSection.tsx'
 import { PlatformHelp, PlatformPagination, PlatformPanel } from './PlatformCommon.tsx'

@@ -1,7 +1,7 @@
 /** Sections, contextual help and status controls shared by the platform settings. */
 import { useId, type ReactNode } from 'react'
-import { Button, IconLoadingOutlineRegular, InfoTip, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, IconLoadingOutlineRegular, InfoTip, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountFailure } from '../types.ts'
 import type { PlatformInjected } from './platform-state.ts'
 import { failureKeys } from './errors.ts'

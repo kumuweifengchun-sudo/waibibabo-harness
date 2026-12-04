@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/browser-use/browser-use-obscura/README.md
+/:
+  en: 5a5bf89eb4875bfd
+  zh: d6dccb50dac207b5
+/deepseek-ai-dsh-browser-use-obscura:
+  en: a2738cbb9e686e4c
+  zh: ad461a90ac224416
+/deepseek-ai-dsh-browser-use-obscura/summary:
+  en: e2c0fad1a214eee5
+  zh: 63efcd3e38ed1f35
+/deepseek-ai-dsh-browser-use-obscura/table-of-contents:
+  en: 1ecd35f73c215a77
+  zh: bb83d3d282b286d8
+/deepseek-ai-dsh-browser-use-obscura/use-this-package:
+  en: 8d89b50166c31498
+  zh: 6423e48cded01a4b
+/deepseek-ai-dsh-browser-use-obscura/understand-the-implementation:
+  en: a0e070b783b2929a
+  zh: c766fce505f7a677
+/deepseek-ai-dsh-browser-use-obscura/model-experience:
+  en: e7d118aa4c23df23
+  zh: a311da3843709f90
+/deepseek-ai-dsh-browser-use-obscura/model-experience/browser-tools-and-screenshots:
+  en: 1adc972910db543b
+  zh: 7a06e0d265f19499
+/deepseek-ai-dsh-browser-use-obscura/model-experience/browser-tools-and-screenshots/what-the-model-sees:
+  en: b10472b94c72aa2f
+  zh: 1abc5d1ec3ce183d
+/deepseek-ai-dsh-browser-use-obscura/model-experience/browser-tools-and-screenshots/token-effect:
+  en: 346875f04edaf439
+  zh: a11c52d2cb18e94a
+/deepseek-ai-dsh-browser-use-obscura/model-experience/browser-tools-and-screenshots/kv-cache-effect:
+  en: 5f7fb73e24145068
+  zh: aae1ab6238c233c1
+/deepseek-ai-dsh-browser-use-obscura/known-limitations-and-deferred-work:
+  en: 77aa89f68dd1dded
+  zh: 9cdaf56e75329fbd

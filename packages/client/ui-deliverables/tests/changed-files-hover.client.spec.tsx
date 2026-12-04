@@ -7,7 +7,8 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { ChangedFiles } from '../src/client/ChangedFiles.tsx'
 import { ChangesDiffStore } from '../src/client/changes-diff.ts'
-import { changesDiffUrl } from '../src/changes.ts'
+import { ChangesRevertController } from '../src/client/changes-revert.ts'
+import { changesDiffUrl, changesRevertUrl } from '../src/changes.ts'
 import { en } from '../src/client/locales.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
@@ -23,9 +24,9 @@ function mount(fileCount = 2) {
   const openReview = vi.fn()
   const subscribe = diffs.state.subscribe.bind(diffs.state)
   const getSnapshot = diffs.state.getSnapshot.bind(diffs.state)
-  const changes = { seq: 5, files: files.slice(0, fileCount), total: fileCount, added: fileCount, deleted: fileCount }
+  const changes = { seq: 5, cwd: '/workspace', files: files.slice(0, fileCount), total: fileCount, added: fileCount, deleted: fileCount }
   const view = render(<ChangedFiles changes={changes}
-    cwd="/workspace" sessionId={sessionId} t={makeTranslate(en)} openReview={openReview}
+    sessionId={sessionId} t={makeTranslate(en)} openReview={openReview}
     loadChangesDiff={loadChangesDiff}
     useChangesDiff={select => select(useSyncExternalStore(subscribe, getSnapshot))} />)
   return { view, diffs, loadChangesDiff, openReview, row: screen.getByRole('button', { name: 'View changes to main.ts' }) }
@@ -105,4 +106,37 @@ it('previews each row independently, retries failed reads, and closes on Escape'
   fireEvent.keyDown(screen.getByRole('button', { name: 'View changes to second.ts' }), { key: 'Escape' })
   act(() => { vi.advanceTimersByTime(100) })
   expect(document.querySelector('[data-changes-hover-preview]')).toBeNull()
+})
+
+it('invokes single-file and full-turn revert callbacks and reflects reverted state', () => {
+  const diffs = new ChangesDiffStore()
+  const reverter = new ChangesRevertController()
+  const revertChanges = vi.fn<ChangesRevertController['revert']>().mockResolvedValue(undefined)
+  const changes = { cwd: '/workspace', seq: 5, files, total: 2, added: 2, deleted: 2 }
+  render(<ChangedFiles changes={changes}
+    sessionId={sessionId} t={makeTranslate(en)} openReview={vi.fn()}
+    loadChangesDiff={vi.fn().mockResolvedValue(undefined)}
+    useChangesDiff={select => select(useSyncExternalStore(
+      diffs.state.subscribe.bind(diffs.state), diffs.state.getSnapshot.bind(diffs.state,
+      )))}
+    useChangesRevert={select => select(useSyncExternalStore(
+      reverter.state.subscribe.bind(reverter.state), reverter.state.getSnapshot.bind(reverter.state,
+      )))}
+    revertChanges={revertChanges} />)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Revert changes to main.ts' }))
+  expect(revertChanges).toHaveBeenCalledWith(sessionId, 5, 0)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Revert all file changes from this turn' }))
+  expect(revertChanges).toHaveBeenCalledWith(sessionId, 5, undefined, 2)
+
+  act(() => {
+    reverter.state.set({
+      [changesRevertUrl(sessionId, 5)]: 'reverted',
+      [changesRevertUrl(sessionId, 5, 0)]: 'reverted',
+      [changesRevertUrl(sessionId, 5, 1)]: 'reverted',
+    })
+  })
+  expect(screen.getByRole('button', { name: 'Revert all file changes from this turn' }).hasAttribute('disabled')).toBe(true)
+  expect(screen.getByRole('button', { name: 'Revert changes to main.ts' }).hasAttribute('disabled')).toBe(true)
 })

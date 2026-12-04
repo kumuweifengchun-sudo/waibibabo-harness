@@ -530,13 +530,13 @@ export class SessionManager {
    * immediately (same synchronous-addressability guarantee as create).
    * Blankness starts provisionally true so the authoritative Host summary can
    * preserve it or lower it after an exact cut before the first `turn/start`;
-   * the fork has no durable source relationship. A child published before Workspace
+   * only a `side` child records its source, as `parentSessionId`. A child published before Workspace
    * attachment fails is also reconciled into the list.
-   * @param opts - source session, optional exact inclusive boundary seq, and permission to start migration.
+   * @param opts - source session, optional exact inclusive boundary seq, permission to start migration, and child origin.
    * @returns the fork result (the child session id).
    */
   async fork(
-    opts: { sessionId: SessionId; atSeq?: SessionSeq; beforeMessageSeq?: SessionSeq; allowMigration?: boolean },
+    opts: { sessionId: SessionId; atSeq?: SessionSeq; beforeMessageSeq?: SessionSeq; allowMigration?: boolean; origin?: 'side' },
   ): Promise<RemoteResult<{ sessionId: SessionId }>> {
     const source = this.summaries.find(s => s.sessionId === opts.sessionId)
     const result = await this.remote.session.fork({
@@ -544,6 +544,7 @@ export class SessionManager {
       ...opts.atSeq === undefined ? {} : { atSeq: opts.atSeq },
       ...opts.beforeMessageSeq === undefined ? {} : { beforeMessageSeq: opts.beforeMessageSeq },
       ...opts.allowMigration === undefined ? {} : { allowMigration: opts.allowMigration },
+      ...opts.origin === undefined ? {} : { origin: opts.origin },
     })
     const childId = result.ok
       ? result.value.sessionId
@@ -552,6 +553,7 @@ export class SessionManager {
       this.recordMutation({ kind: 'placeholder', summary: { agentAvailable: true,
         sessionId: childId, updatedAt: Date.now(), running: false, blank: true,
         ...(source?.cwd !== undefined ? { cwd: source.cwd } : {}),
+        ...(opts.origin === 'side' ? { origin: opts.origin, parentSessionId: opts.sessionId } : {}),
       } })
     }
     return result

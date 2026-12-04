@@ -219,6 +219,28 @@ export async function blobText(
 }
 
 /**
+ * Restore one file path in the working tree directly from a snapshot tree without touching the repository's own index.
+ * Uses a private scratch index so user staged changes stay untouched.
+ * @param git - command runner.
+ * @param workspace - addressed repository.
+ * @param tree - snapshot tree id holding the desired file content.
+ * @param path - slash-separated path relative to the repository root.
+ * @param signal - cancellation.
+ */
+export async function checkoutTreeFile(
+  git: GitRunner, workspace: GitWorkspace, tree: string, path: string, signal: AbortSignal,
+): Promise<void> {
+  const scratch = await mkdtemp(join(workspace.scratch, 'restore-'))
+  try {
+    const env = { ...workspace.env, GIT_INDEX_FILE: join(scratch, 'index'), GIT_LITERAL_PATHSPECS: '1' }
+    ok(await git.run(['-c', 'core.autocrlf=false', 'read-tree', tree], { cwd: workspace.root, env, signal }), 'git read-tree')
+    ok(await git.run(['-c', 'core.autocrlf=false', 'checkout-index', '-f', '--', path], { cwd: workspace.root, env, signal }), 'git checkout-index')
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
+
+/**
  * Per-file line counts between two snapshot trees, with renames detected.
  * @param git - command runner.
  * @param workspace - addressed repository.

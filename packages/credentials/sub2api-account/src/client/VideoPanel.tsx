@@ -1,7 +1,7 @@
 /** MiniMax H3 submission and resumable video tasks. */
 import { useEffect, useId, useState } from 'react'
-import { Button, IconPlayOutlineMedium, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, IconPlayOutlineMedium, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { resolutionsForVideo, videoResolutions } from '../media-models.ts'
 import type { AccountFailure, Sub2apiGroupId } from '../types.ts'
 import { PlatformHelp, PlatformLogin, PlatformNotice, type PlatformProps } from './PlatformCommon.tsx'

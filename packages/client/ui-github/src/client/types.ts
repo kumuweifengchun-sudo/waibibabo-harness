@@ -1,5 +1,5 @@
 /** Internal client state and injected action faces for `@deepseek-ai/dsh-client-ui-github`. */
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {
   GitHubAccountView,
   GitHubBranch,

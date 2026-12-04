@@ -76,9 +76,13 @@ export interface ConfigInput {
 
 /** Loader-resolved plugin configuration whose live fields support in-place settings edits. */
 export interface PluginConfig extends Pick<ObscuraRuntimeConfig, 'executablePath' | 'userAgent' | 'fontDirs' | 'toolCallTimeoutMs'> {
+  /** Select the inherited, explicit, or disabled browser proxy. */
   proxyMode: Volatile<ObscuraProxyMode>
+  /** Explicit browser proxy URL when the proxy mode selects it. */
   proxy: Volatile<string>
+  /** Permit browser access to private network addresses. */
   allowPrivateNetwork: Volatile<boolean>
+  /** Enable Obscura browser fingerprint masking. */
   stealth: Volatile<boolean>
 }
 

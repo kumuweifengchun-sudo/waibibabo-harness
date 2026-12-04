@@ -25,7 +25,7 @@ export interface WorkspaceChangedFile {
 export interface WorkspaceChangesSummary {
   /** The turn whose file changes this summary describes. */
   turn: number
-  /** The Session working directory `path` values are relative to. */
+  /** The Session working directory `path` values are relative to, as it stood when the turn started. */
   cwd: string
   /** Changed files in `display` order, capped at the plugin's `maxFiles`. */
   files: WorkspaceChangedFile[]
@@ -75,7 +75,15 @@ export type WorkspaceFileDiff =
   /** A side larger than the plugin's `maxFileBytes`; no lines are served. */
   | { kind: 'oversized'; path: string; display: string }
 
-/** Serves the summaries and file comparisons the recorder keeps for live Sessions. */
+/** Result of reverting one or all changed files recorded for a turn. */
+export interface WorkspaceChangesRevertResult {
+  /** Number of files restored to their turn-start state (created files removed). */
+  reverted: number
+  /** Files skipped because their turn-start content was not captured (for example oversized captures). */
+  skipped: string[]
+}
+
+/** Serves the summaries, file comparisons, and revert actions the recorder keeps for live Sessions. */
 export interface WorkspaceChanges {
   /**
    * The summary announced by one `workspace/changes` event.
@@ -94,6 +102,21 @@ export interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Restore one listed file (when `index` is given) or every listed file of a recorded turn back to its turn-start state.
+   * Files created during the turn are deleted; renamed files have their new path removed and their original path restored.
+   * @param sessionId - the Session that appended the event.
+   * @param seq - the event's sequence number.
+   * @param index - optional index in the summary's `files`; omitted reverts all listed files.
+   * @param signal - cancels git/filesystem reads.
+   * @returns revert counts, or undefined once the Session was disposed or when the coordinates are unknown.
+   */
+  revert?(
+    sessionId: SessionId,
+    seq: number,
+    index: number | undefined,
+    signal: AbortSignal,
+  ): Promise<WorkspaceChangesRevertResult | undefined>
 }
 
 declare module '@deepseek-ai/dsh-session/types' {

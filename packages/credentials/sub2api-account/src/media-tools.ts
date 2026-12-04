@@ -213,8 +213,8 @@ async function writeUniqueOrExplicitFile(
       destination = `${stem}-${index + 1}${currentExt || ext}`
     }
     const target = await ctx.fs.resolve(destination, { signal })
-    const outcome = await ctx.fs.writeBytes(target, bytes, undefined, signal, sandboxPolicy)
-    return { path: ctx.fs.processPath(target), bytes: outcome.bytes }
+    await ctx.fs.writeBytes(target, bytes, undefined, signal, sandboxPolicy)
+    return { path: ctx.fs.processPath(target), bytes: bytes.byteLength }
   }
 
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -222,8 +222,8 @@ async function writeUniqueOrExplicitFile(
     const candidate = join(plan.dir, `${defaultBaseName}${suffix}${ext}`)
     const target = await ctx.fs.resolve(candidate, { signal })
     try {
-      const outcome = await ctx.fs.writeBytes(target, bytes, { kind: 'createIfAbsent' }, signal, sandboxPolicy)
-      return { path: ctx.fs.processPath(target), bytes: outcome.bytes }
+      await ctx.fs.writeBytes(target, bytes, { kind: 'createIfAbsent' }, signal, sandboxPolicy)
+      return { path: ctx.fs.processPath(target), bytes: bytes.byteLength }
     } catch (error) {
       if (error instanceof FsError && error.code === 'FS_NOT_OBSERVED') continue
       throw error

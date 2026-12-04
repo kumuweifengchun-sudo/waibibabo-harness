@@ -64,4 +64,52 @@ describe('platform reasoning capabilities', () => {
       .rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
     expect(f.requests.some(request => request.path === '/v1/responses')).toBe(false)
   })
+
+  it.each([
+    'claude-fable-5-2',
+    'claude-mythos-5-2',
+    'claude-fable-5-2-20261109',
+    'anthropic/claude-fable-5.2',
+    'anthropic/claude-opus-5.5',
+  ])('sends adaptive thinking and output_config.effort on /v1/messages for %s', async (model) => {
+    const f = await accountFixture({ protocol: 'auto', platform: 'anthropic', models: [model], feature: (req, res) => {
+      if (req.url !== '/v1/models' && req.url !== '/api/v1/desktop/groups/3/models') return false
+      res.setHeader('content-type', 'application/json')
+      res.end(JSON.stringify({ data: [{
+        id: model,
+        reasoningEffort: 'high',
+        reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value })),
+      }] }))
+      return true
+    } })
+    await f.account.signInWithPassword('user@example.com', 'password')
+    const info = await f.context.llm.resolveModelInfo('sub2api-u7-g3', model)
+    expect(info.reasoning?.efforts.map(effort => effort.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(info.reasoning?.defaultEffort).toBe('high')
+    const prepared = await f.context.llm.prepareCall({ provider: 'sub2api-u7-g3', model, reasoningEffort: ReasoningEffortId('high'), temperature: 0.5 })
+    for await (const _chunk of prepared.stream({ ...prepared.config, messages: [createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text: 'Hello.' }],
+    })] })) { /* Drain the finite fixture response. */ }
+    const sent = f.requests.find(request => request.path === '/v1/messages')?.body
+    expect(sent).toMatchObject({ model, thinking: { type: 'adaptive' }, output_config: { effort: 'high' } })
+    expect(sent?.thinking).not.toHaveProperty('budget_tokens')
+    expect(sent).not.toHaveProperty('temperature')
+  })
+
+  it('infers adaptive thinking for claude-fable-5-2 without advertised efforts and keeps budget thinking for Claude 4.5', async () => {
+    const f = await accountFixture({ protocol: 'auto', platform: 'anthropic', models: ['claude-fable-5-2', 'claude-opus-4-5-20251101'] })
+    await f.account.signInWithPassword('user@example.com', 'password')
+    const fable = await f.context.llm.prepareCall({ provider: 'sub2api-u7-g3', model: 'claude-fable-5-2' })
+    for await (const _chunk of fable.stream({ ...fable.config, messages: [createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text: 'Hello.' }],
+    })] })) { /* Drain the finite fixture response. */ }
+    const legacy = await f.context.llm.prepareCall({ provider: 'sub2api-u7-g3', model: 'claude-opus-4-5-20251101', reasoningEffort: ReasoningEffortId('high') })
+    for await (const _chunk of legacy.stream({ ...legacy.config, messages: [createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text: 'Hello.' }],
+    })] })) { /* Drain the finite fixture response. */ }
+    const messagesRequests = f.requests.filter(request => request.path === '/v1/messages')
+    expect(messagesRequests[0]?.body).toMatchObject({ model: 'claude-fable-5-2', thinking: { type: 'adaptive' }, output_config: { effort: 'high' } })
+    expect(messagesRequests[1]?.body).toMatchObject({ model: 'claude-opus-4-5-20251101', thinking: { type: 'enabled' } })
+    expect(messagesRequests[1]?.body.thinking).toHaveProperty('budget_tokens')
+  })
 })

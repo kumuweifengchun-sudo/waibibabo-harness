@@ -4,6 +4,7 @@ import type { GitHubFailureCode, GitHubResult } from './types.ts'
 
 /** Structured domain error carrying a stable {@link GitHubFailureCode}. */
 export class GitHubAccountError extends HarnessError {
+  /** Stable category used by account callers to select recovery. */
   readonly failureCode: GitHubFailureCode
 
   /**

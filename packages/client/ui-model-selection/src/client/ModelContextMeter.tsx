@@ -1,5 +1,5 @@
 /** Connects the shared live model catalog to the composer's context meter. */
-import type { InjectFace, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ModelDirectoryState } from './directory.ts'

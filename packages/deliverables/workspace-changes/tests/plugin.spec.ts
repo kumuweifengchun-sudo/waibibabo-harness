@@ -1,5 +1,5 @@
 /** The plugin records each top-level turn's file changes from real git snapshots and whole-file captures, and serves their comparisons. */
-import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -531,5 +531,46 @@ describe('workspace-changes without git', () => {
       expect(info).toHaveBeenCalledTimes(probe.available ? 0 : 1)
       await ctx.fiber.dispose()
     }
+  })
+
+  it('reverts single files and full turns across git snapshots and whole-file captures', async () => {
+    const cwd = await repository()
+    const { ctx } = await boot()
+    const session = ctx.sessions.create(brandString<SessionId>('revert-repo'), { meta: { cwd } })
+    startTurn(session, 1)
+    await settle(ctx, session)
+
+    // Modify existing tracked file, create a new file, and create an ignored file via file tool.
+    await mutate(ctx, session, 1, 'edit', { file_path: 'a.txt', old_string: 'l2', new_string: 'l2 edited' },
+      'a.txt', () => writeFile(join(cwd, 'a.txt'), 'l1\nl2 edited\nl3\n'))
+    await writeFile(join(cwd, 'created.txt'), 'brand new\n')
+    await mutate(ctx, session, 1, 'write', { file_path: '.env', content: 'KEY=1\n' },
+      '.env', () => writeFile(join(cwd, '.env'), 'KEY=1\n'))
+    toolCall(session, 1, 'bash', { command: 'touch created.txt' })
+    endTurn(session, 1)
+    await settle(ctx, session)
+
+    const seq = announcedSeq(session)
+    const summary = ctx.workspaceChanges.summary(session.id, seq)!
+    const idxEnv = summary.files.findIndex(f => f.path === '.env')
+    const idxA = summary.files.findIndex(f => f.path === 'a.txt')
+    const idxCreated = summary.files.findIndex(f => f.path === 'created.txt')
+    expect([idxEnv, idxA, idxCreated].every(i => i >= 0)).toBe(true)
+
+    // Revert only a.txt first; created.txt and .env remain changed.
+    await expect(ctx.workspaceChanges.revert!(session.id, seq, idxA, signal)).resolves.toEqual({ reverted: 1, skipped: [] })
+    expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('l1\nl2\nl3\n')
+    expect(await readFile(join(cwd, 'created.txt'), 'utf8')).toBe('brand new\n')
+    expect(await readFile(join(cwd, '.env'), 'utf8')).toBe('KEY=1\n')
+
+    // Revert the full turn: created.txt and .env (both absent at turn start) are removed.
+    await expect(ctx.workspaceChanges.revert!(session.id, seq, undefined, signal)).resolves.toEqual({
+      reverted: summary.files.length,
+      skipped: [],
+    })
+    await expect(stat(join(cwd, 'created.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(join(cwd, '.env'))).rejects.toMatchObject({ code: 'ENOENT' })
+    // Unknown coordinates return undefined.
+    await expect(ctx.workspaceChanges.revert!(session.id, seq, 99, signal)).resolves.toBeUndefined()
   })
 })

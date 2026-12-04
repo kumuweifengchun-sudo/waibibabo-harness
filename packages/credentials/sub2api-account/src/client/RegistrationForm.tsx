@@ -1,7 +1,7 @@
 /** Native signup form driven by the platform's current public settings. */
 import { useEffect, useState } from 'react'
-import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { AccountFailure, RegistrationId, RegistrationOptions } from '../types.ts'
 import type { AccountInjected } from './AccountSection.tsx'

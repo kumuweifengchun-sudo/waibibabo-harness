@@ -1,5 +1,5 @@
 /** Client-memory state for the native platform pages; never written to browser storage. */
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { GeneratedImageDownloads } from '@deepseek-ai/dsh-client-ui-file-actions/client'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { AccountFailure, Sub2apiGroupId, Sub2apiUserId } from '../types.ts'

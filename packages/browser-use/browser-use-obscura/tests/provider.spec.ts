@@ -15,7 +15,7 @@ import SessionRegistry from '@deepseek-ai/dsh-session'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-registry-native'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
@@ -301,9 +301,9 @@ describe('browser-use-obscura plugin lifecycle', () => {
     expect(mcpCalls[1]!.cwd).toBe(workspaceB)
 
     // Each Session receives its own scoped tool and prompt instructions.
-    const schemasA = ctx.tools.schemas(handleA.agent).map(tool => tool.name)
+    const schemasA = ctx.tools.getAll(handleA.agent).map(tool => tool.name)
     expect(schemasA).toContain('mcp__obscura__browser_snapshot')
-    expect(ctx.tools.schemas()).toEqual([])
+    expect(ctx.tools.getAll()).toEqual([])
     const promptA = await ctx.systemPrompt.assemble({ agent: handleA.agent, scope: handleA.agent })
     expect(promptA.sections.some(section => section.name === 'mcp:obscura')).toBe(true)
     const promptRoot = await ctx.systemPrompt.assemble()

@@ -15,13 +15,14 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-working-directory'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import { GitRunner } from './git.ts'
 import { TurnRecorder } from './recorder.ts'
 import type { WorkspaceChanges } from './types.ts'
 
 export type {
-  WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff,
+  WorkspaceChangedFile, WorkspaceChanges, WorkspaceChangesRevertResult, WorkspaceChangesSummary, WorkspaceDiffHunk, WorkspaceFileDiff,
 } from './types.ts'
 
 /** Stable Loader identity. */
@@ -49,13 +50,14 @@ export interface Config {
 
 /** Schemastery validation for {@link Config}. */
 export const Config: z<Config> = z.object({
-  timeoutMs: z.number().default(30_000),
+  timeoutMs: z.number().default(3_000),
   outputMaxBytes: z.number().default(8 * 1024 * 1024),
   maxFiles: z.number().default(500),
   maxFileBytes: z.number().default(2 * 1024 * 1024),
   diffTimeoutMs: z.number().default(100),
 })
 
+/** The original directory of a summarized Session: a top-level Session with a recorded directory. */
 function eligible(session: Session): string | undefined {
   const { cwd, origin, delegationDepth } = session.header
   return origin === 'subagent' || (delegationDepth ?? 0) > 0 ? undefined : cwd
@@ -116,6 +118,7 @@ export function apply(ctx: Context, config: Config): void {
   const service: WorkspaceChanges = {
     summary: (sessionId, seq) => byId.get(sessionId)?.summary(seq),
     diff: (sessionId, seq, index, signal) => byId.get(sessionId)?.diff(seq, index, signal) ?? Promise.resolve(undefined),
+    revert: (sessionId, seq, index, signal) => byId.get(sessionId)?.revert(seq, index, signal) ?? Promise.resolve(undefined),
   }
   ctx.provide('workspaceChanges', service)
   let runner: Promise<GitRunner | null> | undefined
@@ -129,10 +132,11 @@ export function apply(ctx: Context, config: Config): void {
     })
     return runner
   }
-  const recorderFor = (session: Session, cwd: string): TurnRecorder => {
+  const recorderFor = (session: Session, original: string): TurnRecorder => {
     let recorder = recorders.get(session)
     if (recorder === undefined) {
-      recorder = new TurnRecorder(session, cwd, {
+      // The Session's directory now; `workspace-root/change` events report later moves.
+      recorder = new TurnRecorder(session, ctx.get('workingDirectory')?.get(session) ?? original, {
         git: gitRunner(), tempRoot: tmpdir(), maxFiles: config.maxFiles,
         maxFileBytes: config.maxFileBytes, diffTimeoutMs: config.diffTimeoutMs,
         warn: (message) => { ctx.logger.warn(message) },
@@ -144,11 +148,12 @@ export function apply(ctx: Context, config: Config): void {
   }
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
-      const cwd = eligible(session)
-      if (cwd !== undefined) recorderFor(session, cwd).start(event.data.turn)
+      const original = eligible(session)
+      if (original !== undefined) recorderFor(session, original).start(event.data.turn)
       return
     }
-    if (event.type === 'tool/result') recorders.get(session)?.observe(event)
+    if (event.type === 'workspace-root/change') recorders.get(session)?.moveTo(event.data.cwd)
+    else if (event.type === 'tool/result') recorders.get(session)?.observe(event)
     else if (event.type === 'turn/end') recorders.get(session)?.end(event.data.turn)
   })
   ctx.on('session/disposed', (session) => { void forget(session) })

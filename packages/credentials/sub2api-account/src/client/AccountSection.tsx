@@ -1,7 +1,7 @@
 /** Account forms and balance views rendered from the Host's safe snapshot. */
 import { useId, useState } from 'react'
-import { Button, Input, Modal, IconUserOutlineMedium, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { FactoryComponentPropsOf, HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, Modal, IconUserOutlineMedium, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { FactoryComponentPropsOf, HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { AccountConnectionView, AccountView, MediaFeaturesView, ModelLimits, ModelProtocolChoice, ModelTransport, Sub2apiGroupId, UsageQuery } from '../types.ts'
 import type { PlatformResult, RegistrationId, RegistrationInput, RegistrationOptions } from '../types.ts'
 import { RegistrationForm } from './RegistrationForm.tsx'
@@ -69,12 +69,12 @@ function AccountConnection({ view, busy, t, setAccountOrigin }: Pick<SharedProps
   </PlatformPanel>
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** Product artwork shared by the account page and sign-in dialog. */
     'sub2api.account.brand': { kind: 'single'; scope: 'root'; owner: { size: number } }
     /** Optional client network/proxy settings rendered inside sign-in and account views. */
-    'sub2api.account.network': { kind: 'single'; scope: 'root'; owner: object }
+    'sub2api.account.network': { kind: 'single'; scope: 'root' }
   }
   interface SlotFactoryMap {
     /** Account content reused without duplicating its branding declaration. */

@@ -1,6 +1,6 @@
 /** Inline chat tool cards for GitHub clone, push, and release model tools. */
-import { StateDot, Tag, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { StateDot, Tag, TextShimmer } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import css from './GitHub.module.css'
 

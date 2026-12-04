@@ -72,8 +72,26 @@ export function antigravityBase(previous: string, catalog: PlatformModelCatalog)
   return base !== previous && catalog.some(model => model.id === base) ? base : undefined
 }
 
+function stripClaudePrefix(name: string): string {
+  return name.replace(/^(?:(?:us|eu|apac|jp|au|us-gov|global)\.)?anthropic\./u, '')
+}
+
+function canonicalClaudeId(id: string): string {
+  return stripClaudePrefix(id.replace(/^.*[/:]/u, '').toLowerCase())
+    .replace(/\[1m\]$/u, '')
+    .replace(/-thinking$/u, '')
+    .replace(/-\d{8}$/u, '')
+    .replace(/^(claude-(?:opus|sonnet|haiku|fable|mythos)-\d+)\.(\d+)/u, '$1-$2')
+}
+
+function adaptiveClaudeModel(id: string): boolean {
+  const name = canonicalClaudeId(id)
+  return /^claude-(?:fable|mythos)(?:[-.]|$)/u.test(name)
+    || /^claude-(?:opus|sonnet|haiku)-(?:4-(?:[6-9]|\d{2,})|(?:[5-9]|\d{2,}))(?:[-.]|$)/u.test(name)
+}
+
 function multimodalNativeFamily(id: string): boolean {
-  const name = id.replace(/^.*[/:]/u, '').toLowerCase()
+  const name = stripClaudePrefix(id.replace(/^.*[/:]/u, '').toLowerCase())
   if (name.startsWith('claude-')) return !/^claude-(?:2|instant)(?:[-.]|$)/u.test(name)
   if (name.startsWith('gemini-')) return !/(?:^|-)(?:tts|embedding)(?:-|$)/u.test(name)
   if (name === 'grok' || name === 'grok-latest' || name === 'composer-2.5' || name.startsWith('grok-')) {
@@ -86,7 +104,7 @@ function multimodalNativeFamily(id: string): boolean {
 }
 
 function nativeModel(id: string, api: Api): Model<Api> | undefined {
-  const name = (id.split(/[/:]/u).at(-1) ?? id).toLowerCase().replace(/^(claude-.*)\[1m\]$/u, '$1')
+  const name = stripClaudePrefix((id.split(/[/:]/u).at(-1) ?? id).toLowerCase()).replace(/^(claude-.*)\[1m\]$/u, '$1')
   let provider: BuiltinProvider
   if (/^(gpt|chatgpt|codex|o[1-9])(?:[-_.]|$)/u.test(name)) provider = 'openai'
   else if (name.startsWith('claude-')) provider = 'anthropic'
@@ -99,8 +117,12 @@ function nativeModel(id: string, api: Api): Model<Api> | undefined {
   else if (api === 'anthropic-messages') provider = 'anthropic'
   else if (api === 'google-generative-ai') provider = 'google'
   else provider = 'openai'
+  const models = getBuiltinModels(provider)
   const catalogId = name === 'deepseek-v4-flash' ? 'deepseek-flash' : name
-  return getBuiltinModels(provider).find(model => model.id.toLowerCase() === catalogId)
+  const exact = models.find(model => model.id.toLowerCase() === catalogId)
+  if (exact !== undefined || provider !== 'anthropic') return exact
+  const canonical = canonicalClaudeId(id)
+  return canonical === catalogId ? undefined : models.find(model => model.id.toLowerCase() === canonical)
 }
 
 function platformEfforts(entries: NonNullable<PlatformModelCatalog[number]['reasoningEfforts']>, api: Api): ThinkingLevelMap | undefined {
@@ -122,7 +144,8 @@ function reasoningCompat(native: Model<Api>, model: Model<Api>): Model<Api>['com
     ...'supportsReasoningEffort' in compat ? { supportsReasoningEffort: compat.supportsReasoningEffort } : {},
     ...'requiresReasoningContentOnAssistantMessages' in compat
       ? { requiresReasoningContentOnAssistantMessages: compat.requiresReasoningContentOnAssistantMessages } : {},
-    ...'forceAdaptiveThinking' in compat ? { forceAdaptiveThinking: compat.forceAdaptiveThinking } : {} }
+    ...'forceAdaptiveThinking' in compat ? { forceAdaptiveThinking: compat.forceAdaptiveThinking } : {},
+    ...'supportsTemperature' in compat ? { supportsTemperature: compat.supportsTemperature } : {} }
 }
 
 /** Enrich a group route without replacing its model ids, credentials, capacities or gateway URLs.
@@ -141,9 +164,13 @@ export function withModelCapabilities(profile: ResolvedPiAiProviderProfile, cata
     const native = nativeModel(model.id, model.api)
     const entry = entries.get(model.id)
     const kimi = /^k3\.1-pro(?:-highspeed)?$/iu.test(model.id.split(/[/:]/u).at(-1) ?? '')
+    const adaptiveClaude = adaptiveClaudeModel(model.id)
     const gemini = ['antigravity', 'gemini', 'composite'].includes(platform ?? '')
       && /^gemini-4-(?:argon|carbon|hydrogen|neon)$/u.test(model.id)
-    const fallback = kimi ? ['low', 'high', 'max'] : gemini ? ['low', 'medium', 'high', 'xhigh'] : undefined
+    const fallback = kimi ? ['low', 'high', 'max']
+      : gemini ? ['low', 'medium', 'high', 'xhigh']
+        : adaptiveClaude && native === undefined ? ['low', 'medium', 'high', 'xhigh', 'max']
+          : undefined
     // Codex manifests emit a "none" placeholder for non-OpenAI models whose accounts have no synced capability snapshot.
     const ignorePlaceholder = entry?.supportsReasoningEffort !== false
       && (fallback !== undefined || (native?.reasoning === true && native.provider === 'google'))
@@ -155,6 +182,9 @@ export function withModelCapabilities(profile: ResolvedPiAiProviderProfile, cata
     const reasoning = entry?.supportsReasoningEffort === false ? false
       : advertised !== undefined ? efforts !== undefined : native?.reasoning ?? false
     const compat = native === undefined ? undefined : reasoningCompat(native, model)
+    const adaptiveCompat = model.api === 'anthropic-messages' && (kimi || adaptiveClaude)
+      ? { ...compat, forceAdaptiveThinking: true, ...(native === undefined && adaptiveClaude ? { supportsTemperature: false } : {}) }
+      : compat
     const defaultEffort = listedEfforts?.find(option => option.default)?.value
       ?? (ignorePlaceholder ? undefined : entry?.reasoningEffort) ?? (fallback && 'high')
     const level = defaultEffort === 'none' ? 'off' : defaultEffort
@@ -168,8 +198,7 @@ export function withModelCapabilities(profile: ResolvedPiAiProviderProfile, cata
     return { ...model, reasoning,
       input,
       ...native?.thinkingLevelMap === undefined ? {} : { thinkingLevelMap: native.thinkingLevelMap },
-      ...model.api === 'anthropic-messages' && kimi ? { compat: { ...compat, forceAdaptiveThinking: true } }
-        : compat === undefined ? {} : { compat },
+      ...adaptiveCompat === undefined ? {} : { compat: adaptiveCompat },
       ...efforts === undefined ? {} : { thinkingLevelMap: efforts } }
   })
   const retryPolicy = profile.retryPolicy

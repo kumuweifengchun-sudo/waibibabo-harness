@@ -1,6 +1,6 @@
 /** Native invoice applications with separate purchase and fee evidence. */
 import { useEffect, useState } from 'react'
-import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { EvidenceFile } from '../platform-types.ts'
 import type { AccountKey } from './locales.ts'
 import { PlatformHelp, PlatformLogin, PlatformNotice, PlatformPagination, PlatformPanel, type PlatformProps } from './PlatformCommon.tsx'

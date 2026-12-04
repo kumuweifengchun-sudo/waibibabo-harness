@@ -29,7 +29,7 @@ export type { ClientGitHubState, GitHubInjected } from './types.ts'
 
 const PANEL_ID = 'github' as MainPanelId
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** GitHub account settings, workspace panel, and tool-card copy. */
     'github.ui': GitHubLocaleKey

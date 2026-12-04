@@ -1,6 +1,6 @@
 /** Recoverable media receipts and polling scoped to their visible panel. */
 import { useEffect, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MediaProgress, MediaTask } from '../platform-types.ts'
 import type { AccountFailure } from '../types.ts'
 import type { ImageSaveState } from './platform-state.ts'

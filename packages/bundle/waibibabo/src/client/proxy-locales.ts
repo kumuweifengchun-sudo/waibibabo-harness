@@ -56,7 +56,7 @@ export const proxyEn: Record<ClientProxyLocaleKey, string> = {
   readOnly: 'Settings are read-only in this deployment.',
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** WSS client proxy card labels. */
     'waibibabo.proxy': ClientProxyLocaleKey

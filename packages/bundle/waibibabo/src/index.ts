@@ -38,8 +38,11 @@ export interface ConfigInput {
 
 /** Loader-resolved configuration with live volatile proxy controls. */
 export interface PluginConfig {
+  /** Route desktop requests through the configured proxy. */
   proxyEnabled: Volatile<boolean>
+  /** Proxy server hostname or IP address. */
   proxyHost: Volatile<string>
+  /** Proxy server TCP port. */
   proxyPort: Volatile<number>
 }
 

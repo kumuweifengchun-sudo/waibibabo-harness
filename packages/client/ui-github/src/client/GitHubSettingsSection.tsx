@@ -1,7 +1,7 @@
 /** Settings section for GitHub OAuth Device Flow and PAT authorization. */
 import { useState } from 'react'
-import { Button, IconBranchOutlineMedium, Input, Tag, useClipboardCopy } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, IconBranchOutlineMedium, Input, Tag, useClipboardCopy } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { GitHubInjected } from './types.ts'
 import css from './GitHub.module.css'

@@ -51,7 +51,7 @@ interface WorkspaceChangedFile {
 interface WorkspaceChangesSummary {
   /** The turn whose file changes this summary describes. */
   turn: number
-  /** The Session working directory `path` values are relative to. */
+  /** The Session working directory `path` values are relative to, as it stood when the turn started. */
   cwd: string
   /** Changed files in `display` order, capped at the plugin's `maxFiles`. */
   files: WorkspaceChangedFile[]
@@ -113,7 +113,7 @@ type WorkspaceFileDiff =
 ## `WorkspaceChanges` — the Host service serving summaries and comparisons
 
 ```ts type-equiv
-/** Serves the summaries and file comparisons the recorder keeps for live Sessions. */
+/** Serves the summaries, file comparisons, and revert actions the recorder keeps for live Sessions. */
 interface WorkspaceChanges {
   /**
    * The summary announced by one `workspace/changes` event.
@@ -132,6 +132,21 @@ interface WorkspaceChanges {
    * @throws when a snapshot read fails for a live Session.
    */
   diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+  /**
+   * Restore one listed file (when `index` is given) or every listed file of a recorded turn back to its turn-start state.
+   * Files created during the turn are deleted; renamed files have their new path removed and their original path restored.
+   * @param sessionId - the Session that appended the event.
+   * @param seq - the event's sequence number.
+   * @param index - optional index in the summary's `files`; omitted reverts all listed files.
+   * @param signal - cancels git/filesystem reads.
+   * @returns revert counts, or undefined once the Session was disposed or when the coordinates are unknown.
+   */
+  revert?(
+    sessionId: SessionId,
+    seq: number,
+    index: number | undefined,
+    signal: AbortSignal,
+  ): Promise<WorkspaceChangesRevertResult | undefined>
 }
 ```
 
@@ -151,7 +166,7 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 ### `ctx.workspaceChanges` — `WorkspaceChanges`
 
-Serves the summaries and file comparisons the recorder keeps for live Sessions.
+Serves the summaries, file comparisons, and revert actions the recorder keeps for live Sessions.
 
 ```ts cordis-catalog
 /**
@@ -172,6 +187,17 @@ summary(sessionId: SessionId, seq: number): WorkspaceChangesSummary | undefined
  * @throws when a snapshot read fails for a live Session.
  */
 diff(sessionId: SessionId, seq: number, index: number, signal: AbortSignal): Promise<WorkspaceFileDiff | undefined>
+
+/**
+ * Restore one listed file (when `index` is given) or every listed file of a recorded turn back to its turn-start state.
+ * Files created during the turn are deleted; renamed files have their new path removed and their original path restored.
+ * @param sessionId - the Session that appended the event.
+ * @param seq - the event's sequence number.
+ * @param index - optional index in the summary's `files`; omitted reverts all listed files.
+ * @param signal - cancels git/filesystem reads.
+ * @returns revert counts, or undefined once the Session was disposed or when the coordinates are unknown.
+ */
+revert?( sessionId: SessionId, seq: number, index: number | undefined, signal: AbortSignal, ): Promise<WorkspaceChangesRevertResult | undefined>
 ```
 
 Types: [SessionId](core.md)

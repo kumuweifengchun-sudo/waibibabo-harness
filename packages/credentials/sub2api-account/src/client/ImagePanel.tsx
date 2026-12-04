@@ -1,7 +1,7 @@
 /** User-triggered image generation in the existing main-panel navigation. */
 import { useEffect, useId, useRef, useState } from 'react'
-import { Button, Input, Modal, IconSparkleRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button, Input, Modal, IconSparkleRegular, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { ImageOutputId, Sub2apiGroupId } from '../types.ts'
 import { PlatformLogin, PlatformNotice, type PlatformProps } from './PlatformCommon.tsx'

@@ -96,6 +96,38 @@ it('consumes injected context with the empty prompt', async () => {
   expect(ctx.sessionProjections.snapshot(agent.session).values.conversationContinuation).not.toBeNull()
 })
 
+it('resumes a user-stopped turn through empty prompt without adding a user text bubble', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(AgentLoop, { agents: [] })
+  const firstStepStarted = Promise.withResolvers<undefined>()
+  const adapter = new MockAdapter(['hang', textResponse('resumed reply')])
+  ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
+  ctx.on('session/event', (_session, event) => {
+    if (event.type === 'user/message' && event.data.source.kind === 'user') firstStepStarted.resolve(undefined)
+  })
+  const remote = await createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }), cwd: '/workspace' })
+  const agent = await ctx.agentLoop.create(brandString<SessionId>('empty-prompt-stop'), { provider: 'mock', model: 'mock' })
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'long task' }], source: { kind: 'user' } }))
+  await firstStepStarted.promise
+  agent.cancel({ kind: 'user' }, { keepInbox: true })
+  await agent.whenIdle()
+
+  expect(ctx.sessionProjections.snapshot(agent.session).values.conversationContinuation).not.toBeNull()
+  const resumed = await remote.prompt({
+    sessionId: agent.id, requestId: 'resume-after-stop' as SessionRequestId, content: [], mode: 'queue',
+  })
+  expect(resumed.ok).toBe(true)
+  await agent.whenIdle()
+  expect(adapter.requests).toHaveLength(2)
+  const events = agent.session.snapshotEvents()
+  expect(events.flatMap(event => event.type === 'turn/end' ? [event.data.reason.kind] : [])).toEqual(['aborted', 'completed'])
+  expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(1)
+  expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'retry')).toHaveLength(1)
+  expect(ctx.sessionProjections.snapshot(agent.session).values.conversationContinuation).toBeNull()
+})
+
 it('deduplicates empty continuation after claim and before user-message admission', async () => {
   const { ctx, remote, agent, adapter, request } = await setup()
   agent.followup(createUserMessage({ content: [{ type: 'text', text: 'original task' }], source: { kind: 'user' } }))

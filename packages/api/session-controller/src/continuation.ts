@@ -7,7 +7,7 @@ import { z } from 'zod'
 
 // Explicit manual requests use a fixed product policy, independent of automatic retry configuration.
 const CONTINUABLE_FAILURES: ReadonlySet<string> = new Set([
-  'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE', 'STREAM_CLOSED',
+  'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE', 'STREAM_CLOSED', 'INVALID_TOOL_ARGUMENTS',
 ])
 
 const endingSchema = z.number().int().nonnegative().transform(brandNumber<SessionSeq>).nullable()
@@ -22,10 +22,14 @@ export type ContinuationState = z.infer<typeof stateSchema>
 
 const EMPTY: ContinuationState = { admitted: false, failedAttempt: false, ending: null }
 
-/** Eligibility requires admitted human work and a failed settlement in the last request step. */
+/**
+ * Eligibility requires admitted human work and either a retryable failed settlement
+ * in the last request step or a user-initiated abort (`turn/end.reason.kind === 'aborted'`
+ * with `reason.kind === 'user'`).
+ */
 export const continuationProjectionDefinition = {
   key: 'conversationContinuation',
-  stateVersion: 4,
+  stateVersion: 5,
   stateSchema,
   init: (): ContinuationState => EMPTY,
   apply: (state, event) => {
@@ -43,8 +47,12 @@ export const continuationProjectionDefinition = {
       case 'assistant/attempt':
         return state.failedAttempt ? state : { ...state, failedAttempt: true }
       case 'turn/end': {
-        const ending = event.data.reason.kind === 'error' && CONTINUABLE_FAILURES.has(event.data.reason.error.code)
-          && state.admitted && state.failedAttempt ? event.seq : null
+        const { reason } = event.data
+        const retryableError = reason.kind === 'error'
+          && CONTINUABLE_FAILURES.has(reason.error.code)
+          && state.failedAttempt
+        const userAborted = reason.kind === 'aborted' && reason.reason.kind === 'user'
+        const ending = state.admitted && (retryableError || userAborted) ? event.seq : null
         return ending === null ? EMPTY : { ...EMPTY, ending }
       }
       default:

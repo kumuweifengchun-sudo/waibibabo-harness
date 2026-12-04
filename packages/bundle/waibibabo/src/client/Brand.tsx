@@ -1,5 +1,5 @@
 /** Product artwork rendered in the sidebar and empty conversation. */
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarBrandMarkOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import icon from './assets/colorful.png'
 import css from './Brand.module.css'

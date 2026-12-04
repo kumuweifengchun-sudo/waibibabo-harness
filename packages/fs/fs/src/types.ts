@@ -143,14 +143,16 @@ export interface FsWriteOutcome {
   after: string
 }
 
-/** Outcome of an atomic raw-byte write. */
-export interface FsBinaryWriteOutcome {
+/**
+ * Outcome of a full-file byte write. Bytes carry no diff basis, so the outcome
+ * reports only what the write produced: a caller that needs the previous
+ * content reads it first.
+ */
+export interface FsWriteBytesOutcome {
   /** Whether the write created a new file or replaced an existing one. */
   operation: 'create' | 'update'
   /** Opaque version of the file after the write. */
   version: FsVersion
-  /** Written byte length. */
-  bytes: number
 }
 
 /** A literal-replacement edit request. */

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import {
   Button, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, Input, Pill, Switch, formatCompactNumber,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-models/client'
 import type { AccountView, ModelLimitSource, ModelLimits, ModelProtocol, ModelProtocolChoice } from '../types.ts'
 import type { GatewayEndpoint, GatewayId, GatewayView } from '../platform-types.ts'

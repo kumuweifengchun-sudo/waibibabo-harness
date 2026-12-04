@@ -1,4 +1,4 @@
-import { formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives'
+import { formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 
 /**

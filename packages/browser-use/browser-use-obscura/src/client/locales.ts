@@ -1,6 +1,6 @@
 /** Localized copy for the AI browser plugin configuration card. @module */
 
-import type { SettingsFormLabels } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { SettingsFormLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /** Locale namespace registered by the AI browser client half. */
 export const NS = 'browserUseObscura'
@@ -103,7 +103,7 @@ export function formLabels(t: (key: ObscuraSettingsLocaleKey) => string): Settin
   }
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** AI browser plugin settings copy. */
     browserUseObscura: ObscuraSettingsLocaleKey

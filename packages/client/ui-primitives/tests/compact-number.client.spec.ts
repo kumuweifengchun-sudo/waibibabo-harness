@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatCompactNumber, formatGroupedNumber } from '../src/compact-number.ts'
+import { formatCompactNumber, formatGroupedNumber } from '../src/client/compact-number.ts'
 
 describe('formatCompactNumber', () => {
   it('formats counts across exact, K, M, and B tiers and promotes boundary rounding', () => {

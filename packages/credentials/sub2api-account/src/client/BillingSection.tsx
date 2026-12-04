@@ -1,6 +1,6 @@
 /** Native balance and subscription checkout with owned payment history. */
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
-import { Button, HoverCard, IconInfoOutlineRegular, Input, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, HoverCard, IconInfoOutlineRegular, Input, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CheckoutView, OrderRequest, PaymentLaunch, PaymentMethod, PaymentOrder, SubscriptionPlanId } from '../platform-types.ts'
 import type { AccountFailure } from '../types.ts'
 import type { AccountKey } from './locales.ts'

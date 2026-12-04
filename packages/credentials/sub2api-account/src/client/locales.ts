@@ -1,5 +1,5 @@
 /** 歪比巴卜账号界面的中文文案。 */
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 export const zh = {
   usageResponseModel: '实际响应模型', usageVideos: '视频数量', usageVideoDuration: '视频时长', mediaSeconds: '{value} 秒',
   videoTitle: '视频生成', videoSettings: '生成设置', videoGroup: '视频分组', videoModel: '视频模型',
@@ -289,6 +289,6 @@ export const en: Record<AccountKey, string> = {
   busy: 'Too many requests, or another account action is still in progress. Try again shortly.',
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { 'sub2api.account': AccountKey }
 }

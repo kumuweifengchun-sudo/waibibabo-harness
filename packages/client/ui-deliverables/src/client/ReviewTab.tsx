@@ -3,19 +3,21 @@
  * selected file's turn-start and turn-end comparison drawn unified or side by
  * side, wrapped or scrolling, and controls to open the file itself.
  */
+import { selectSessionDirectory } from '@deepseek-ai/dsh-api-session-controller/client/directories'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  IconChevronDownOutlineRegular, IconCompareSplitOutlineRegular, IconInspectOutlineRegular,
-  IconNowrapFillRegular, IconWrapFillRegular, Menu, PathLabel, Tooltip,
+  IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCompareSplitOutlineRegular, IconInspectOutlineRegular,
+  IconNowrapFillRegular, IconRefreshOutlineRegular, IconWrapFillRegular, Menu, PathLabel, Tooltip,
   formatCompactNumber, formatGroupedNumber,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
+import { fileAddressFor, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { WorkspaceChangedFile } from '@deepseek-ai/dsh-workspace-changes/types'
-import { changedFileUrl, changesDiffUrl, changesSummaryUrl, parseChangesReviewAddress } from '../changes.ts'
+import { changedFileUrl, changesDiffUrl, changesRevertUrl, changesSummaryUrl, parseChangesReviewAddress } from '../changes.ts'
 import type { ChangesDiffStore } from './changes-diff.ts'
+import type { ChangesRevertController, ChangesRevertPhase } from './changes-revert.ts'
 import type { ChangesSummaryStore } from './changes-summary.ts'
 import type { PresentedOpenController } from './present-open.ts'
 import type { ChangesReviewParams } from './review-definition.ts'
@@ -30,11 +32,13 @@ export interface ReviewInjected {
   hooks: {
     changesSummary: ObservableSnapshot<ReturnType<ChangesSummaryStore['state']['getSnapshot']>>
     changesDiff: ObservableSnapshot<ReturnType<ChangesDiffStore['state']['getSnapshot']>>
+    changesRevert: ObservableSnapshot<ReturnType<ChangesRevertController['state']['getSnapshot']>>
     presentedOpen: ObservableSnapshot<ReturnType<PresentedOpenController['state']['getSnapshot']>>
     presentedHost: ObservableSnapshot<ReturnType<PresentedOpenController['host']['getSnapshot']>>
   }
   loadChangesSummary: ChangesSummaryStore['load']
   loadChangesDiff: ChangesDiffStore['load']
+  revertChanges?: ChangesRevertController['revert']
   reloadPresentedHost: PresentedOpenController['loadHost']
   openChanged: PresentedOpenController['openChanged']
 }
@@ -68,16 +72,19 @@ function Counts({ file, t }: { file: WorkspaceChangedFile } & PropsLocale<typeof
  * @param props - composed slot props.
  * @returns the selected file's comparison behind the file selector, or the state that stands in for it.
  */
+const EMPTY_REVERT_STATE: Record<string, ChangesRevertPhase | undefined> = {}
+
 export function ReviewTab({
-  useTabInfo, sessionId, useSessions, useStore, actions, useChangesSummary, useChangesDiff, usePresentedOpen, usePresentedHost,
-  loadChangesSummary, loadChangesDiff, reloadPresentedHost, openChanged, t, renderSlot,
+  useTabInfo, sessionId, useSessions, useStore, actions, useChangesSummary,
+  useChangesDiff, useChangesRevert, usePresentedOpen, usePresentedHost,
+  loadChangesSummary, loadChangesDiff, revertChanges, reloadPresentedHost, openChanged, t, renderSlot,
 }: ReviewTabProps): ReactNode {
   const { tab } = useTabInfo()
   const { navigation, signal } = tab
   const coordinates = useMemo(() => parseChangesReviewAddress(tab.contentId), [tab.contentId])
   if (coordinates === undefined) throw new Error(`ui-deliverables: not a review address "${tab.contentId}"`)
   const { seq } = coordinates
-  const cwd = useSessions(sessions => sessions.byId[sessionId]?.cwd)
+  const cwd = useSessions(sessions => selectSessionDirectory(sessions, sessionId))
   const summary = useChangesSummary(value => value[changesSummaryUrl(sessionId, seq)])
   const state = useStore(store => store.byTab[tab.id])
   const host = usePresentedHost(value => value)
@@ -98,6 +105,8 @@ export function ReviewTab({
     if (host === null) void reloadPresentedHost()
   }, [host, reloadPresentedHost])
   const files = typeof summary === 'object' ? summary.files : []
+  // Listed paths are relative to the directory the turn started in, which the Session may have left since.
+  const turnCwd = typeof summary === 'object' ? summary.cwd : undefined
   // A navigated index the summary does not list falls back to the first file.
   const index = state !== undefined && files[state.index] !== undefined ? state.index : 0
   const file = files[index]
@@ -106,6 +115,13 @@ export function ReviewTab({
     if (file !== undefined && diffState === undefined) void loadChangesDiff(sessionId, seq, index)
   }, [file, diffState, sessionId, seq, index, loadChangesDiff])
   const phase = usePresentedOpen(value => file === undefined ? undefined : value[changedFileUrl(sessionId, seq, index)])
+  const revertStates = useChangesRevert?.(value => value) ?? EMPTY_REVERT_STATE
+  const revertPhase = file === undefined
+    ? undefined
+    : revertStates[changesRevertUrl(sessionId, seq, index)] ?? revertStates[changesRevertUrl(sessionId, seq)]
+  const fileReverted = revertPhase === 'reverted'
+  const fileReverting = revertPhase === 'reverting'
+  const fileRevertFailed = revertPhase === 'error'
   const [menuOpen, setMenuOpen] = useState(false)
   const split = state?.split === true
   const wrap = state?.wrap === true
@@ -143,9 +159,32 @@ export function ReviewTab({
               {wrap ? <IconNowrapFillRegular /> : <IconWrapFillRegular />}
             </button>
           </Tooltip>
+          {file !== undefined && revertChanges !== undefined && <Tooltip
+            label={fileReverted
+              ? t('changes.reverted')
+              : fileRevertFailed
+                ? t('changes.revertFailed')
+                : t('changes.revertFile', { name: file.display })}
+            side="bottom"
+            delayMs={500}
+          >
+            <button
+              type="button"
+              className={css.tool}
+              aria-label={t('changes.revertFile', { name: file.display })}
+              data-review-tool="revert"
+              data-revert-state={fileReverted ? 'reverted' : fileRevertFailed ? 'error' : fileReverting ? 'reverting' : 'idle'}
+              disabled={fileReverting || fileReverted || file.oversized === true}
+              onClick={() => { void revertChanges(sessionId, seq, index) }}
+            >
+              {fileReverted ? <IconCheckOutlineRegular /> : <IconRefreshOutlineRegular />}
+            </button>
+          </Tooltip>}
           {file !== undefined && <Tooltip label={t('review.openFile')} side="bottom" delayMs={500}>
             <button type="button" className={css.tool} aria-label={t('review.openFileAria', { name: file.display })} data-review-tool="open-file"
-              onClick={() => { tab.actions.openResource(fileAddressFor(sessionId, cwd, file.path)) }}><IconInspectOutlineRegular /></button>
+              onClick={() => { tab.actions.openResource(fileAddressFor(sessionId, cwd, resolveWorkspacePath(turnCwd, file.path))) }}>
+              <IconInspectOutlineRegular />
+            </button>
           </Tooltip>}
           {file !== undefined && renderSlot('deliverables.review.file.actions', {
             actionUrl: changedFileUrl(sessionId, seq, index), available: native,
