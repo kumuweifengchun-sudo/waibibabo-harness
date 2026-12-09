@@ -1,6 +1,7 @@
 /** Browser terminal identities, metadata and screen-stream frames. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { RemoteUplinkWindow } from '@deepseek-ai/dsh-typert-protocol'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
@@ -67,6 +68,8 @@ export interface WebTerminalInfo {
   readonly control: TerminalParty
   /** Sandbox mode an agent terminal started under; user terminals run with system-user permissions and omit it. */
   readonly sandboxMode?: TerminalSandboxMode
+  /** Owning Workspace when this user terminal is shared across Sessions in that Workspace. */
+  readonly workspaceId?: WorkspaceId
 }
 
 /** A newest-relative page of rendered screen lines. */
@@ -108,6 +111,8 @@ export interface TerminalScreenMark {
 export interface TerminalCreateRequest {
   /** A path returned by shell discovery; absent selects the execution default. */
   readonly shellPath?: string
+  /** Initial working directory from the Session's workspace; absent selects the Session working directory. */
+  readonly cwd?: string
   readonly id: WebTerminalId
   readonly cols: number
   readonly rows: number

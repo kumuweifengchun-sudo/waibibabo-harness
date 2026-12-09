@@ -9,6 +9,8 @@ import type { GlobalStandardProps, SessionStandardProps } from '@deepseek-ai/dsh
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PaneId, TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import type { ShortcutCommandId, ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
+import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/types'
 import { TerminalGuide, type TerminalGuideProps } from '../src/client/TerminalGuide.tsx'
 import { en } from '../src/client/locales.ts'
 
@@ -40,13 +42,32 @@ const catalogEntry = (shortcut: GuideShortcut): ShortcutCatalogEntry => ({
   modified: false, conflicts: [], issue: null, ...shortcut,
 })
 
-function mount(description: string | undefined = en.description, shortcut?: GuideShortcut) {
+const emptyWorkspaces: WorkspaceSnapshot = {
+  items: [], archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
+}
+
+function mount(description: string | undefined = en.description, shortcut?: GuideShortcut, directories?: readonly string[]) {
   const loadShells = vi.fn<TerminalGuideProps['loadShells']>(async () => choices)
   const selectShell = vi.fn()
   const openTab = vi.fn()
   let shortcuts = shortcut === undefined ? [] : [catalogEntry(shortcut)]
+  const snapshot: WorkspaceSnapshot = directories === undefined
+    ? emptyWorkspaces
+    : {
+      ...emptyWorkspaces,
+      items: [{
+        workspaceId: 'ws-guide' as WorkspaceId,
+        path: directories[0] ?? '/workspace',
+        directories,
+        title: 'Workspace',
+        sessionIds: [SESSION],
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      }],
+    }
   const props: TerminalGuideProps = {
     ...standard,
+    useWorkspaces: selector => selector(snapshot),
     useShortcuts: <T,>(selector: (entries: readonly ShortcutCatalogEntry[]) => T): T => selector(shortcuts),
     entryId: 'new', kind: 'terminal', title: en.new, description, t: makeTranslate(en),
     useTabInfo: () => ({ sidebar: { expanded: true, fullscreen: false }, panel: { id: 'pane-guide' as PaneId, isFloating: false },
@@ -157,4 +178,27 @@ it.each(['resolve', 'reject'] as const)('ignores a late %s after a loading entry
     })
   })
   expect(h.openTab).not.toHaveBeenCalled()
+})
+
+it('opens a workspace directory menu from the card and directory submenus from the shell menu when multiple folders exist', async () => {
+  const h = mount(en.description, undefined, ['D:\\Project\\deepseek-harness', 'D:\\Project\\sub2api'])
+  fireEvent.click(h.view.getByRole('button', { name: /^New terminal/u }))
+  expect(h.openTab).not.toHaveBeenCalled()
+  expect(h.view.getByText(en.directory)).toBeDefined()
+  expect(h.view.getByText(en.directoryPrimary)).toBeDefined()
+  fireEvent.click(h.view.getByRole('menuitem', { name: /sub2api/u }))
+  expect(h.openTab).toHaveBeenCalledExactlyOnceWith('terminal', {
+    replaceTab: true, params: { cwd: 'D:\\Project\\sub2api' },
+  })
+
+  h.openTab.mockClear()
+  h.open()
+  const bash = await h.view.findByRole('menuitem', { name: 'bash' })
+  fireEvent.click(bash)
+  const sub2api = await h.view.findByRole('menuitem', { name: /sub2api/u })
+  fireEvent.click(sub2api)
+  expect(h.selectShell).toHaveBeenCalledExactlyOnceWith('/bin/bash')
+  expect(h.openTab).toHaveBeenCalledExactlyOnceWith('terminal', {
+    replaceTab: true, params: { shellPath: '/bin/bash', cwd: 'D:\\Project\\sub2api' },
+  })
 })

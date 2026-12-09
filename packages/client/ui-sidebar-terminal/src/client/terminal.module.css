@@ -7,6 +7,9 @@
 .empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 16px; min-height: 0; padding: 24px; overflow: auto; text-align: center; }
 .emptyMessage { max-width: 28ch; margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
 .actionIcon { display: flex; }
+.directoryRow { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; }
+.directoryName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.directoryMeta { flex: none; overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Cursor colors depend on its cell, so they must not update xterm's shared ANSI theme. */
 .screen :global(.xterm-cursor) { opacity: 1; }

@@ -1,11 +1,16 @@
-/** Shell launch menu owned by the terminal provider's guide entry. */
-import { useEffect, useState, type ReactNode } from 'react'
+/** Shell and workspace-directory launch menus owned by the terminal provider's guide entry. */
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { PluginArtworkTerminal, ShortcutKeys, Button, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  PluginArtworkTerminal, ShortcutKeys, Button, IconChevronDownOutlineRegular, IconFolderCloseRegular, Menu,
+  type MenuEntry,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TerminalLaunchShells } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import { directoryOptionLabel, workspaceDirectoriesFor } from './directories.ts'
 import type {} from './locales.ts'
 import css from './TerminalGuide.module.css'
 
@@ -24,16 +29,20 @@ export type TerminalGuideProps = PropsRuntime<'sidebar.right.tab.guide.entry'> &
 type MenuState = { phase: 'loading' } | { phase: 'ready'; choices: TerminalLaunchShells } | { phase: 'failed'; message: string }
 
 /**
- * Open the remembered shell from the card or choose another shell from its menu.
+ * Open the remembered shell from the card or choose another shell or workspace folder from its menus.
  * The card displays its effective shortcut; the shell menu sits beside the title.
  * @param props - guide copy, enclosing tab actions and cancellable discovery.
  * @returns separate launch and menu buttons within one guide card.
  */
 export function TerminalGuide({
-  title, description, kind, useTabInfo, loadShells, selectShell, t, useShortcuts,
+  sessionId, title, description, kind, useTabInfo, useWorkspaces, loadShells, selectShell, t, useShortcuts,
 }: TerminalGuideProps): ReactNode {
   const shortcut = useShortcuts(entries => entries.find(entry => entry.id === 'terminal.new'))
+  const directories = useWorkspaces(snapshot => workspaceDirectoriesFor(snapshot.items, sessionId))
+  const multipleDirectories = directories.length > 1
   const { tab } = useTabInfo()
+  const entryRef = useRef<HTMLDivElement>(null)
+  const [directoryOpen, setDirectoryOpen] = useState(false)
   const [open, setOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<MenuState>({ phase: 'loading' })
@@ -47,14 +56,65 @@ export function TerminalGuide({
     })
     return () => { lifetime.abort() }
   }, [open, attempt, loadShells])
-  const items = state.phase === 'ready'
-    ? state.choices.shells.map(shell => ({ id: shell.path, label: shell.name }))
+  const directoryEntries = (shellPath?: string): readonly MenuEntry[] => [
+    { type: 'label', id: shellPath === undefined ? 'directory-label' : `directory-label:${shellPath}`, text: t('directory') },
+    ...directories.map((path, index) => {
+      const { name, detail } = directoryOptionLabel(path, directories)
+      const meta = index === 0
+        ? (detail === undefined ? t('directoryPrimary') : `${t('directoryPrimary')} · ${detail}`)
+        : detail
+      return {
+        id: shellPath === undefined ? path : JSON.stringify([shellPath, path]),
+        icon: <IconFolderCloseRegular />,
+        label: <span className={css.directoryRow} title={path}>
+          <span className={css.directoryName}>{name}</span>
+          {meta !== undefined && <span className={css.directoryMeta}>{meta}</span>}
+        </span>,
+      }
+    }),
+  ]
+  const items: readonly MenuEntry[] = state.phase === 'ready'
+    ? state.choices.shells.map(shell => ({
+      id: shell.path,
+      label: shell.name,
+      ...multipleDirectories ? { submenu: directoryEntries(shell.path) } : {},
+    }))
     : state.phase === 'loading'
       ? [{ id: 'loading', label: t('shellLoading'), disabled: true }]
       : [{ id: 'error', label: t('failed', { message: state.message }), disabled: true }, { id: 'retry', label: t('retry') }]
-  return <div className={css.entry} data-sidebar-right-guide-entry={kind}>
-    <Button variant="ghost" className={css.main} aria-label={description === undefined ? title : `${title} ${description}`} aria-keyshortcuts={shortcut?.aria}
-      onClick={() => { tab.actions.openTab('terminal', { replaceTab: true }) }} />
+  return <div ref={entryRef} className={css.entry} data-sidebar-right-guide-entry={kind}>
+    <Button
+      variant="ghost"
+      className={css.main}
+      aria-label={description === undefined ? title : `${title} ${description}`}
+      aria-keyshortcuts={shortcut?.aria}
+      aria-haspopup={multipleDirectories ? 'menu' : undefined}
+      aria-expanded={multipleDirectories ? directoryOpen : undefined}
+      onClick={() => {
+        if (multipleDirectories) {
+          setOpen(false)
+          setDirectoryOpen(value => !value)
+        } else {
+          tab.actions.openTab('terminal', { replaceTab: true })
+        }
+      }}
+    />
+    {multipleDirectories && (
+      <Menu
+        open={directoryOpen}
+        portal
+        autoFocus
+        minWidthFromAnchor
+        anchorRef={entryRef}
+        anchor={null}
+        items={directoryEntries()}
+        onClose={() => { setDirectoryOpen(false) }}
+        onSelect={(cwd) => {
+          setDirectoryOpen(false)
+          tab.actions.openTab('terminal', { replaceTab: true, params: { cwd } })
+        }}
+      />
+    )}
     <span className={css.icon} aria-hidden="true"><PluginArtworkTerminal size={description === undefined ? 22 : 26} /></span>
     <span className={css.text}>
       <span className={css.titleRow}>
@@ -64,14 +124,21 @@ export function TerminalGuide({
           items={items.length === 0 ? [{ id: 'empty', label: t('shellEmpty'), disabled: true }] : items}
           selectedId={state.phase === 'ready' ? state.choices.selectedShell : undefined}
           onClose={() => { setOpen(false) }}
-          onSelect={(path) => {
+          onSelect={(selected) => {
             if (state.phase === 'failed') { setState({ phase: 'loading' }); setAttempt(value => value + 1); return }
-            selectShell(path)
+            if (multipleDirectories) {
+              const [shellPath, cwd] = JSON.parse(selected) as [string, string]
+              selectShell(shellPath)
+              setOpen(false)
+              tab.actions.openTab('terminal', { replaceTab: true, params: { shellPath, cwd } })
+              return
+            }
+            selectShell(selected)
             setOpen(false)
-            tab.actions.openTab('terminal', { replaceTab: true, params: { shellPath: path } })
+            tab.actions.openTab('terminal', { replaceTab: true, params: { shellPath: selected } })
           }}
           anchor={<Button variant="ghost" className={css.trigger} aria-label={t('shell')} aria-haspopup="menu" aria-expanded={open}
-            onClick={() => { setState({ phase: 'loading' }); setOpen(value => !value) }}>
+            onClick={() => { setDirectoryOpen(false); setState({ phase: 'loading' }); setOpen(value => !value) }}>
             <IconChevronDownOutlineRegular />
           </Button>}
         />

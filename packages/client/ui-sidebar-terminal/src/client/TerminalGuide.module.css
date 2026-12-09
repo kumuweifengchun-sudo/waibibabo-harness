@@ -10,3 +10,6 @@
 .trigger svg { width: 14px; height: 14px; color: var(--dsw-alias-label-tertiary); }
 .menu { display: flex; flex: none; pointer-events: auto; }
 .shortcut { position: relative; pointer-events: none; }
+.directoryRow { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 100%; }
+.directoryName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.directoryMeta { flex: none; overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }

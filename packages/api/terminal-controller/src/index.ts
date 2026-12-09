@@ -3,10 +3,13 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-fs'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-working-directory'
+import type {} from '@deepseek-ai/dsh-workspace'
+import type { Workspace, WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { Remote, RemoteError, TypertRemoteService, type RemoteStream } from '@deepseek-ai/dsh-typert-protocol'
 import { AgentTerminalHandle, type AgentTerminal, type AgentTerminalRequest } from './agent.ts'
 import { discoverShells, findShell, resolveShell } from './shells.ts'
@@ -93,6 +96,13 @@ interface TerminalLaunch {
   readonly release?: () => Promise<void>
 }
 
+type OwnerKey = `session:${SessionId}` | `workspace:${WorkspaceId}`
+
+/** Extract the final path segment for multi-directory terminal titles. */
+function directoryBasename(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+}
+
 /**
  * Validate a terminal display title.
  * @param title - requested title.
@@ -104,7 +114,7 @@ function terminalTitle(title: string): string {
   return title.trim()
 }
 
-/** Typed Remote control of transient Session-owned terminal processes. */
+/** Typed Remote control of transient Session- and Workspace-owned terminal processes. */
 export class TerminalController extends TypertRemoteService {
   static inject = ['subprocess', 'sandboxPolicy', 'workingDirectory', 'typert']
   static Config: z<Config> = z.object({
@@ -125,7 +135,7 @@ export class TerminalController extends TypertRemoteService {
     cleanupRetryMs: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER).default(60_000),
   })
 
-  private readonly owners = new Map<SessionId, OwnedSession>()
+  private readonly owners = new Map<OwnerKey, OwnedSession>()
   private readonly rosters = new Map<SessionId, Set<() => void>>()
   private readonly lifetime = new AbortController()
 
@@ -171,21 +181,32 @@ export class TerminalController extends TypertRemoteService {
   }
 
   /**
-   * List retained terminals without resolving or activating an Agent.
+   * List retained terminals for a Session and its owning Workspace without resolving or activating an Agent.
    * @param sessionId - displayed Session identity, including offline history.
    * @returns terminals retained for this Host lifetime.
    */
   @Remote
   list(sessionId: SessionId): WebTerminalInfo[] {
-    const owner = this.owners.get(sessionId)
-    if (owner === undefined) return []
-    return [...owner.terminals.values(), ...owner.allocations.values()].map(terminal => terminal.info)
+    const result: WebTerminalInfo[] = []
+    const seen = new Set<WebTerminalId>()
+    const collect = (owner: OwnedSession | undefined): void => {
+      if (owner === undefined) return
+      for (const terminal of [...owner.terminals.values(), ...owner.allocations.values()]) {
+        if (seen.has(terminal.info.id)) continue
+        seen.add(terminal.info.id)
+        result.push(terminal.info)
+      }
+    }
+    collect(this.owners.get(this.sessionOwnerKey(sessionId)))
+    const workspaceId = this.workspaceIdFor(sessionId)
+    if (workspaceId !== undefined) collect(this.owners.get(this.workspaceOwnerKey(workspaceId)))
+    return result
   }
 
   /**
    * Allocate a user shell once for a caller-generated identity, without Agent sandbox or approval restrictions.
    * @param agent - Session owner supplied by the Gateway.
-   * @param request - initial dimensions and idempotency identity.
+   * @param request - initial dimensions, optional directory and shell, and idempotency identity.
    * @param signal - allocation cancellation; committed terminals survive disconnection.
    * @returns the existing or newly committed terminal.
    */
@@ -194,7 +215,8 @@ export class TerminalController extends TypertRemoteService {
     this.lifetime.signal.throwIfAborted()
     if (!/^[\w-]{1,128}$/u.test(request.id)) throw new Error('Invalid terminal identity')
     this.dimensions(request.cols, request.rows)
-    const owner = this.owner(agent)
+    const workspace = this.workspaceForAgent(agent)
+    const { key, owner } = workspace === undefined ? this.sessionOwner(agent) : this.workspaceOwner(workspace.id)
     owner.lifetime.signal.throwIfAborted()
     this.requireOpen(owner, request.id)
     const existing = owner.terminals.get(request.id)
@@ -206,7 +228,10 @@ export class TerminalController extends TypertRemoteService {
       return terminal.info
     }
     this.requireCapacity(owner)
-    return (await this.allocate(agent, owner, request.id, launchSignal => this.userLaunch(agent, request, launchSignal), signal)).info
+    const allocated = await this.allocate(
+      agent, key, owner, request.id, launchSignal => this.userLaunch(agent, request, workspace, launchSignal), signal,
+    )
+    return allocated.info
   }
 
   /**
@@ -223,7 +248,7 @@ export class TerminalController extends TypertRemoteService {
     this.lifetime.signal.throwIfAborted()
     const title = terminalTitle(request.title)
     this.dimensions(request.cols, request.rows)
-    const owner = this.owner(agent)
+    const { key, owner } = this.sessionOwner(agent)
     owner.lifetime.signal.throwIfAborted()
     this.requireCapacity(owner)
     const controlled = new Set(owner.agentPending)
@@ -235,7 +260,7 @@ export class TerminalController extends TypertRemoteService {
     owner.agentPending.add(id)
     try {
       const launch = { ...request, title }
-      const terminal = await this.allocate(agent, owner, id, launchSignal => this.agentLaunch(agent, id, launch, launchSignal), signal)
+      const terminal = await this.allocate(agent, key, owner, id, launchSignal => this.agentLaunch(agent, id, launch, launchSignal), signal)
       return new AgentTerminalHandle(terminal, () => this.close(agent, id))
     } finally {
       owner.agentPending.delete(id)
@@ -310,9 +335,9 @@ export class TerminalController extends TypertRemoteService {
    */
   @Remote({ mode: 'stream' })
   retain(sessionId: SessionId, id: WebTerminalId, signal: AbortSignal): AsyncIterable<TerminalRetentionFrame> {
-    const owner = this.owners.get(sessionId)
-    const terminal = owner?.terminals.get(id)
-    if (terminal === undefined || owner?.closedIds.has(id) === true || owner?.lifetime.signal.aborted === true) {
+    const found = this.findOwnerForSession(sessionId, id)
+    const terminal = found?.owner.terminals.get(id)
+    if (found === undefined || terminal === undefined || found.owner.closedIds.has(id) || found.owner.lifetime.signal.aborted) {
       throw new RemoteError('terminal/unavailable', 'Terminal is closing or unavailable', {})
     }
     return terminal.retain(signal)
@@ -352,7 +377,9 @@ export class TerminalController extends TypertRemoteService {
    */
   @Remote
   async close(agent: Agent, id: WebTerminalId): Promise<void> {
-    const owner = this.owner(agent)
+    const existing = this.findOwnerForSession(agent.id, id)
+    const workspaceId = existing === undefined ? this.workspaceIdFor(agent.id) : undefined
+    const { key, owner } = existing ?? (workspaceId === undefined ? this.sessionOwner(agent) : this.workspaceOwner(workspaceId))
     owner.closedIds.add(id)
     // create publishes the allocation before this wait settles; close owns it even if create then rejects.
     await owner.pending.get(id)?.catch(() => { /* Creation reports its failure; close still owns any allocated process. */ })
@@ -366,24 +393,70 @@ export class TerminalController extends TypertRemoteService {
       await allocation.cleanup.close()
       owner.allocations.delete(id)
     }
-    this.changed(agent.id)
+    this.changed(key)
   }
 
-  private owner(agent: Agent): OwnedSession {
-    let owner = this.owners.get(agent.id)
-    if (owner === undefined) {
-      owner = {
-        terminals: new Map(), pending: new Map(), allocations: new Map(), closedIds: new Set(),
-        lifetime: new AbortController(), agentPending: new Set(),
-      }
-      this.owners.set(agent.id, owner)
-      const owned = owner
-      agent.ctx.effect(() => async () => { await this.disposeOwner(agent.id, owned) }, 'terminal-controller.owner')
+  private sessionOwnerKey(sessionId: SessionId): OwnerKey { return `session:${sessionId}` }
+
+  private workspaceOwnerKey(workspaceId: WorkspaceId): OwnerKey { return `workspace:${workspaceId}` }
+
+  private workspaceIdFor(sessionId: SessionId): WorkspaceId | undefined {
+    return this.ctx.get('workspaceRegistry')?.list().find(workspace => workspace.sessionIds.includes(sessionId))?.id
+  }
+
+  private workspaceForAgent(agent: Agent): Workspace | undefined {
+    return this.ctx.get('workspaceRegistry')?.forSession(agent.session.header)
+  }
+
+  private hasId(owner: OwnedSession, id: WebTerminalId): boolean {
+    return owner.terminals.has(id) || owner.pending.has(id) || owner.allocations.has(id) || owner.closedIds.has(id)
+  }
+
+  private findOwnerForSession(
+    sessionId: SessionId,
+    id: WebTerminalId,
+  ): { readonly key: OwnerKey; readonly owner: OwnedSession } | undefined {
+    const sessionKey = this.sessionOwnerKey(sessionId)
+    const sessionOwner = this.owners.get(sessionKey)
+    if (sessionOwner !== undefined && this.hasId(sessionOwner, id)) return { key: sessionKey, owner: sessionOwner }
+    const workspaceId = this.workspaceIdFor(sessionId)
+    if (workspaceId === undefined) return undefined
+    const workspaceKey = this.workspaceOwnerKey(workspaceId)
+    const workspaceOwner = this.owners.get(workspaceKey)
+    if (workspaceOwner !== undefined && this.hasId(workspaceOwner, id)) return { key: workspaceKey, owner: workspaceOwner }
+    return undefined
+  }
+
+  private createOwnedSession(): OwnedSession {
+    return {
+      terminals: new Map(), pending: new Map(), allocations: new Map(), closedIds: new Set(),
+      lifetime: new AbortController(), agentPending: new Set(),
     }
-    return owner
   }
 
-  private disposeOwner(id: SessionId, owner: OwnedSession): Promise<void> {
+  private sessionOwner(agent: Agent): { readonly key: OwnerKey; readonly owner: OwnedSession } {
+    const key = this.sessionOwnerKey(agent.id)
+    let owner = this.owners.get(key)
+    if (owner === undefined) {
+      owner = this.createOwnedSession()
+      this.owners.set(key, owner)
+      const owned = owner
+      agent.ctx.effect(() => async () => { await this.disposeOwner(key, owned) }, 'terminal-controller.owner')
+    }
+    return { key, owner }
+  }
+
+  private workspaceOwner(workspaceId: WorkspaceId): { readonly key: OwnerKey; readonly owner: OwnedSession } {
+    const key = this.workspaceOwnerKey(workspaceId)
+    let owner = this.owners.get(key)
+    if (owner === undefined) {
+      owner = this.createOwnedSession()
+      this.owners.set(key, owner)
+    }
+    return { key, owner }
+  }
+
+  private disposeOwner(key: OwnerKey, owner: OwnedSession): Promise<void> {
     if (owner.cleanup !== undefined) return owner.cleanup
     owner.lifetime.abort(new Error('Terminal Session owner disposed'))
     owner.cleanup = (async () => {
@@ -396,14 +469,24 @@ export class TerminalController extends TypertRemoteService {
       if (errors.length > 0) throw new AggregateError(errors, 'Session terminal cleanup failed')
       owner.terminals.clear()
       owner.allocations.clear()
-      this.owners.delete(id)
-      this.changed(id)
+      this.owners.delete(key)
+      this.changed(key)
     })().catch((error: unknown) => { delete owner.cleanup; throw error })
     return owner.cleanup
   }
 
-  private changed(sessionId: SessionId): void {
-    for (const listener of this.rosters.get(sessionId) ?? []) listener()
+  private changed(ownerKey: OwnerKey): void {
+    if (ownerKey.startsWith('session:')) {
+      const sessionId = ownerKey.slice('session:'.length) as SessionId
+      for (const listener of this.rosters.get(sessionId) ?? []) listener()
+      return
+    }
+    const workspaceId = ownerKey.slice('workspace:'.length) as WorkspaceId
+    for (const [sessionId, listeners] of this.rosters) {
+      if (this.workspaceIdFor(sessionId) === workspaceId) {
+        for (const listener of listeners) listener()
+      }
+    }
   }
 
   private requireCapacity(owner: OwnedSession): void {
@@ -411,9 +494,15 @@ export class TerminalController extends TypertRemoteService {
   }
 
   private async allocate(
-    agent: Agent, owner: OwnedSession, id: WebTerminalId, prepare: (signal: AbortSignal) => Promise<TerminalLaunch>, signal: AbortSignal,
+    agent: Agent,
+    ownerKey: OwnerKey,
+    owner: OwnedSession,
+    id: WebTerminalId,
+    prepare: (signal: AbortSignal) => Promise<TerminalLaunch>,
+    signal: AbortSignal,
   ): Promise<BrowserTerminal> {
-    const allocation = this.spawn(agent, owner, id, prepare, AbortSignal.any([signal, this.lifetime.signal, owner.lifetime.signal]))
+    const lifetime = AbortSignal.any([signal, this.lifetime.signal, owner.lifetime.signal])
+    const allocation = this.spawn(agent, ownerKey, owner, id, prepare, lifetime)
     owner.pending.set(id, allocation)
     try {
       const terminal = await allocation
@@ -421,10 +510,10 @@ export class TerminalController extends TypertRemoteService {
       owner.allocations.delete(id)
       terminal.monitor(this.config, () => { owner.closedIds.add(id) }, () => {
         owner.terminals.delete(id)
-        this.changed(agent.id)
+        this.changed(ownerKey)
       }, (error) => { this.ctx.logger.error('Browser terminal cleanup failed', error) })
-      terminal.setStateListener(() => { this.changed(agent.id) })
-      this.changed(agent.id)
+      terminal.setStateListener(() => { this.changed(ownerKey) })
+      this.changed(ownerKey)
       this.requireOpen(owner, id)
       return terminal
     } finally {
@@ -432,16 +521,51 @@ export class TerminalController extends TypertRemoteService {
     }
   }
 
-  private async userLaunch(agent: Agent, request: TerminalCreateRequest, signal: AbortSignal): Promise<TerminalLaunch> {
-    const { subprocess, workingDirectory } = this.execution(agent)
-    const cwd = await workingDirectory.ensure(agent, signal)
+  private async resolveUserCwd(
+    agent: Agent, requested: string | undefined, workspace: Workspace | undefined, signal: AbortSignal,
+  ): Promise<string> {
+    const { workingDirectory } = this.execution(agent)
+    if (requested === undefined) return workingDirectory.ensure(agent, signal)
+    if (requested.trim().length === 0 || requested.includes('\0')) {
+      throw new Error('Invalid terminal working directory')
+    }
+    const allowed = new Set([...(workspace?.directories ?? []), workingDirectory.get(agent.session)])
+    if (!allowed.has(requested)) {
+      throw new Error('Selected directory does not belong to this workspace')
+    }
+    const fs = agent.ctx.get('fs')
+    if (fs !== undefined) {
+      const target = await fs.resolve(requested, { signal })
+      const info = await fs.stat(target, signal)
+      signal.throwIfAborted()
+      if (info?.type !== 'directory') throw new Error(`Terminal working directory does not exist: ${requested}`)
+      return fs.processPath(target)
+    }
+    return requested
+  }
+
+  private async userLaunch(
+    agent: Agent,
+    request: TerminalCreateRequest,
+    workspace: Workspace | undefined,
+    signal: AbortSignal,
+  ): Promise<TerminalLaunch> {
+    const { subprocess } = this.execution(agent)
+    const cwd = await this.resolveUserCwd(agent, request.cwd, workspace, signal)
     const shell = request.shellPath === undefined
       ? await resolveShell(subprocess, this.config.shell, signal)
       : (await this.shells(agent, signal)).find(candidate => candidate.path === request.shellPath)
     if (shell === undefined) throw new Error('Selected shell is not available in this execution environment')
+    const title = workspace !== undefined && workspace.directories.length > 1
+      ? `${shell.name} · ${directoryBasename(cwd)}`.slice(0, 120)
+      : shell.name
     return {
       argv: [shell.path, ...shell.args], env: { DSH_SESSION_ID: agent.id },
-      info: { id: request.id, shell, title: shell.name, cwd, cols: request.cols, rows: request.rows, state: 'running', exitCode: null, origin: 'user', control: 'user' },
+      info: {
+        id: request.id, shell, title, cwd, cols: request.cols, rows: request.rows,
+        state: 'running', exitCode: null, origin: 'user', control: 'user',
+        ...workspace === undefined ? {} : { workspaceId: workspace.id },
+      },
     }
   }
 
@@ -508,9 +632,10 @@ export class TerminalController extends TypertRemoteService {
   }
 
   private terminal(agent: Agent, id: WebTerminalId): BrowserTerminal {
-    const terminal = this.owners.get(agent.id)?.terminals.get(id)
-    if (terminal === undefined) throw new RemoteError('terminal/unavailable', 'Terminal no longer exists in this Session', {})
-    this.requireOpen(this.owners.get(agent.id) as OwnedSession, id)
+    const found = this.findOwnerForSession(agent.id, id)
+    const terminal = found?.owner.terminals.get(id)
+    if (found === undefined || terminal === undefined) throw new RemoteError('terminal/unavailable', 'Terminal no longer exists in this Session', {})
+    this.requireOpen(found.owner, id)
     return terminal
   }
 
@@ -534,7 +659,12 @@ export class TerminalController extends TypertRemoteService {
   }
 
   private async spawn(
-    agent: Agent, owner: OwnedSession, id: WebTerminalId, prepare: (signal: AbortSignal) => Promise<TerminalLaunch>, signal: AbortSignal,
+    agent: Agent,
+    ownerKey: OwnerKey,
+    owner: OwnedSession,
+    id: WebTerminalId,
+    prepare: (signal: AbortSignal) => Promise<TerminalLaunch>,
+    signal: AbortSignal,
   ): Promise<BrowserTerminal> {
     const { info, argv, env, release } = await prepare(signal)
     const handle = await this.execution(agent).subprocess.spawnTerminal({
@@ -552,12 +682,12 @@ export class TerminalController extends TypertRemoteService {
         await handle.terminate()
         await release?.()
         owner.allocations.delete(id)
-        this.changed(agent.id)
+        this.changed(ownerKey)
       }, (cleanupError) => { this.ctx.logger.error('Browser terminal allocation cleanup failed', cleanupError) })
       owner.allocations.set(id, {
         info: { ...info, state: 'failed', error: error instanceof Error ? error.message : String(error) }, cleanup,
       })
-      this.changed(agent.id)
+      this.changed(ownerKey)
       try {
         await cleanup.close()
       } catch (cleanupError) {

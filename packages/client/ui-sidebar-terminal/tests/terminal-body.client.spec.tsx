@@ -8,6 +8,9 @@ import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { TerminalViewState } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { WebTerminalId } from '@deepseek-ai/dsh-api-terminal-controller/types'
+import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/types'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { TerminalBody, type TerminalBodyProps } from '../src/client/terminal.tsx'
 import { TerminalTitle } from '../src/client/TerminalTitle.tsx'
 import { en, zh } from '../src/client/locales.ts'
@@ -69,12 +72,25 @@ const titleSurfaces = [
     wrap: (title: ReactNode) => <header data-dockkit-float-grip="pane"><div data-dockkit-float-title><span>{title}</span></div></header>,
   },
 ]
-function mount(initial: TerminalViewState | undefined = idle, dictionary = en) {
+function mount(initial: TerminalViewState | undefined = idle, dictionary = en, directories?: readonly string[]) {
   let state: TerminalViewState | undefined = initial
   let visible = true
   let theme: ThemeSnapshot = {
     preference: 'light', fontSizes: { text: 14, code: 11, terminal: 13 }, fontFamilies: { text: '', code: '', terminal: '' },
     active: { id: 'light', colorScheme: 'light', tokens: {} }, themes: [], revision: 0,
+  }
+  const sessionId = 'session-body' as SessionId
+  const workspaces: WorkspaceSnapshot = {
+    items: directories === undefined ? [] : [{
+      workspaceId: 'ws-body' as WorkspaceId,
+      path: directories[0] ?? '/workspace',
+      directories,
+      title: 'Workspace',
+      sessionIds: [sessionId],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }],
+    archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
   }
   const detach = vi.fn()
   const model = {
@@ -84,12 +100,14 @@ function mount(initial: TerminalViewState | undefined = idle, dictionary = en) {
   const openTab = vi.fn()
   const tab = () => ({ tab: { id: 'tab', title: 'Terminal', visible, actions: { openTab } } })
   // The test supplies the owner and model hooks consumed here; the remaining slot props are framework-owned.
-  const props = {
+  const props: TerminalBodyProps = {
+    sessionId,
     view: () => model,
     useTerminal: (_key: string, select?: (value: TerminalViewState | undefined) => unknown) => select === undefined ? state : select(state),
     useTheme: (select: (value: ThemeSnapshot) => unknown) => select(theme),
+    useWorkspaces: (select: (value: WorkspaceSnapshot) => unknown) => select(workspaces),
     useTabInfo: tab, t: makeTranslate(dictionary),
-  } as unknown as TerminalBodyProps
+  } as never
   const view = render(<TerminalBody {...props} />)
   return {
     view, props, model, detach, openTab,
@@ -506,4 +524,18 @@ it('offers a new terminal after process exit while preserving its final output f
   expect(h.view.queryByRole('button', { name: en.reconnect })).toBeNull()
   fireEvent.click(h.view.getByRole('button', { name: en.new }))
   expect(h.openTab).toHaveBeenCalledExactlyOnceWith('terminal', { replaceTab: true })
+})
+
+it('offers a directory menu when opening a new terminal from an ended tab in a multi-directory workspace', () => {
+  const h = mount(
+    { ...idle, info: { ...info, cwd: '/projects/sub2api', state: 'exited', exitCode: 0 }, phase: 'failed' },
+    en,
+    ['/projects/main', '/projects/sub2api'],
+  )
+  fireEvent.click(h.view.getByRole('button', { name: en.new }))
+  expect(h.openTab).not.toHaveBeenCalled()
+  fireEvent.click(h.view.getByRole('menuitem', { name: /sub2api/u }))
+  expect(h.openTab).toHaveBeenCalledExactlyOnceWith('terminal', {
+    replaceTab: true, params: { cwd: '/projects/sub2api' },
+  })
 })

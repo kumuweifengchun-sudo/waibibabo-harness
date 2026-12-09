@@ -89,6 +89,8 @@ export class TerminalView {
    * @param createWhenMissing - allow allocation only for a new tab, never a listed terminal.
    * @param shellPath - explicit shell chosen at the guide; omission uses the remembered available shell.
    * @param retain - window hold acknowledgement required before output attachment.
+   * @param cwd - explicit initial directory chosen from the workspace; omission uses the Session directory.
+   * @param onConnect - invoked when this view opens an output/input attachment.
    */
   constructor(
     private readonly sessionId: SessionId,
@@ -99,6 +101,8 @@ export class TerminalView {
     private createWhenMissing = true,
     private readonly shellPath?: string,
     private readonly retain?: (signal: AbortSignal) => Promise<void>,
+    private readonly cwd?: string,
+    private readonly onConnect?: () => void,
   ) {}
 
   /**
@@ -158,7 +162,9 @@ export class TerminalView {
     this.patch({ phase: 'creating', error: undefined, issue: undefined })
     this.creation = (async () => {
       const info = valueOf(await this.remote.create(this.sessionId, {
-        id: this.id, ...shellPath === undefined ? {} : { shellPath },
+        id: this.id,
+        ...shellPath === undefined ? {} : { shellPath },
+        ...this.cwd === undefined ? {} : { cwd: this.cwd },
         cols: Math.min(80, environment.maxCols), rows: Math.min(24, environment.maxRows),
       }, this.lifetime.signal))
       if (!this.lifetime.signal.aborted) {
@@ -183,6 +189,7 @@ export class TerminalView {
     const info = this.state.getSnapshot().info
     if (info === undefined || !this.mounted || this.closing !== undefined || this.lifetime.signal.aborted) return
     this.detach()
+    this.onConnect?.()
     const stream = this.gateway.$stream<TerminalFrame>({
       name: 'Browser terminal output',
       open: async function* (this: TerminalView, signal: AbortSignal) {

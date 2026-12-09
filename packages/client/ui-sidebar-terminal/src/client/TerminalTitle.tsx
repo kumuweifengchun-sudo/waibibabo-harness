@@ -14,6 +14,7 @@ import css from './TerminalTitle.module.css'
 export function TerminalTitle({ useTabInfo, useTerminal, view, t }: PropsRuntime<'sidebar.right.pane.tab.title'> & PropsLocale<'sidebarTerminal'> & InjectFace<TerminalInjected>): ReactNode {
   const { tab } = useTabInfo()
   const title = useTerminal(tab.id, state => state?.info?.title ?? state?.title) ?? tab.title
+  const cwd = useTerminal(tab.id, state => state?.info?.cwd)
   const agentControl = useTerminal(tab.id, state => state?.info?.origin === 'agent' && state.info.control === 'agent')
   const sandboxMode = useTerminal(tab.id, state => state?.info?.origin === 'agent' ? state.info.sandboxMode : undefined)
   const sandboxHint = sandboxMode === 'read-only' ? t('badge.readOnlyHint') : sandboxMode === 'workspace-write' ? t('badge.workspaceWriteHint') : undefined
@@ -65,6 +66,6 @@ export function TerminalTitle({ useTabInfo, useTerminal, view, t }: PropsRuntime
           event.currentTarget.blur()
         } else if (event.key === 'Enter') event.currentTarget.blur()
       }} />
-      : <span ref={label} className={css.title}>{title}</span>}
+      : <span ref={label} className={css.title} title={cwd}>{title}</span>}
   </>
 }

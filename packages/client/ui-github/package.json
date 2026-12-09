@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-client-ui-github",
   "description": "GitHub authorization settings, repository browser, push panel, release publisher, and chat tool views",
-  "version": "0.2.2-rc.3",
+  "version": "0.2.3-alpha.3",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",

@@ -682,8 +682,9 @@ export class SidebarRightController implements ISidebarRight {
    * Open from a captured pane using the guide's replacement and floating placement rules.
    * @param kind - registered page kind.
    * @param target - captured live pane and optional page.
+   * @param options - optional navigation parameters for the opened tab.
    */
-  openTabFromTarget(kind: string, target: SidebarRightTarget): void {
+  openTabFromTarget<K extends string>(kind: K, target: SidebarRightTarget, options?: Pick<SidebarRightOpenTabOptions<K>, 'params'>): void {
     if (!this.isTargetCurrent(target)) return
     const { sessionId, actions } = this.require()
     this.host.openWithFocus(sessionId, () => {
@@ -697,6 +698,7 @@ export class SidebarRightController implements ISidebarRight {
         this.openTab(kind, {
           ...target.host === 'dock' ? { paneId: target.paneId } : {},
           ...guide === undefined ? {} : { replaceTab: guide.id },
+          ...options?.params === undefined ? {} : { params: options.params },
         })
         // A reveal leaves the replaced guide open; it closes once it has led somewhere.
         if (guide !== undefined) this.closeIn(sessionId, guide.id)

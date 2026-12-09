@@ -13,7 +13,7 @@ export interface TerminalInjected {
 
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap {
-    /** An existing Host terminal selected from the Session terminal list. */
-    terminal: { terminalId: WebTerminalId } | { shellPath: string }
+    /** An existing Host terminal, or launch parameters for a new terminal. */
+    terminal: { terminalId: WebTerminalId } | { shellPath?: string; cwd?: string }
   }
 }

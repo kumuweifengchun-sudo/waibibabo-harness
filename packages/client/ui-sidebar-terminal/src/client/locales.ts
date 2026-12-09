@@ -27,6 +27,10 @@ export const zh = {
   'badge.sandbox': '沙箱',
   'badge.readOnlyHint': '命令在 Agent 的只读沙箱里运行，包括你在这里输入的命令。',
   'badge.workspaceWriteHint': '命令在 Agent 的工作区沙箱里运行，包括你在这里输入的命令。',
+  directory: '选择目录',
+  directoryPrimary: '主要',
+  directoryTitle: '选择终端目录',
+  close: '关闭',
 } satisfies Record<string, string>
 
 /** English terminal copy. */
@@ -49,6 +53,10 @@ export const en = {
   'badge.sandbox': 'Sandbox',
   'badge.readOnlyHint': "Commands run in the agent's read-only sandbox, including commands you type here.",
   'badge.workspaceWriteHint': "Commands run in the agent's workspace sandbox, including commands you type here.",
+  directory: 'Choose folder',
+  directoryPrimary: 'Primary',
+  directoryTitle: 'Choose terminal folder',
+  close: 'Close',
 } satisfies Record<keyof typeof zh, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -86,6 +94,10 @@ export const ja = {
   'badge.sandbox': 'サンドボックス',
   'badge.readOnlyHint': 'コマンドはエージェントの読み取り専用サンドボックスで実行されます（ここで入力したコマンドも含みます）。',
   'badge.workspaceWriteHint': 'コマンドはエージェントのワークスペースサンドボックスで実行されます（ここで入力したコマンドも含みます）。',
+  'directory': 'フォルダーを選択',
+  'directoryPrimary': 'メイン',
+  'directoryTitle': 'ターミナルのフォルダーを選択',
+  'close': '閉じる',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -108,6 +120,10 @@ export const es = {
   'badge.sandbox': 'Sandbox',
   'badge.readOnlyHint': 'Los comandos se ejecutan en el sandbox de solo lectura del agente, incluidos los que escriba aquí.',
   'badge.workspaceWriteHint': 'Los comandos se ejecutan en el sandbox del espacio de trabajo del agente, incluidos los que escriba aquí.',
+  directory: 'Elegir carpeta',
+  directoryPrimary: 'Principal',
+  directoryTitle: 'Elegir carpeta del terminal',
+  close: 'Cerrar',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -130,6 +146,10 @@ export const fr = {
   'badge.sandbox': 'Sandbox',
   'badge.readOnlyHint': 'Les commandes s’exécutent dans le sandbox en lecture seule de l’agent, y compris celles que vous saisissez ici.',
   'badge.workspaceWriteHint': 'Les commandes s’exécutent dans le sandbox de l’espace de travail de l’agent, y compris celles que vous saisissez ici.',
+  directory: 'Choisir un dossier',
+  directoryPrimary: 'Principal',
+  directoryTitle: 'Choisir le dossier du terminal',
+  close: 'Fermer',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -152,6 +172,10 @@ export const de = {
   'badge.sandbox': 'Sandbox',
   'badge.readOnlyHint': 'Befehle laufen in der schreibgeschützten Sandbox des Agenten, auch Befehle, die Sie hier eingeben.',
   'badge.workspaceWriteHint': 'Befehle laufen in der Arbeitsbereich-Sandbox des Agenten, auch Befehle, die Sie hier eingeben.',
+  directory: 'Ordner wählen',
+  directoryPrimary: 'Primär',
+  directoryTitle: 'Terminal-Ordner wählen',
+  close: 'Schließen',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -174,6 +198,10 @@ export const ru = {
   'badge.sandbox': 'Песочница',
   'badge.readOnlyHint': 'Команды выполняются в песочнице агента только для чтения, включая команды, которые вы вводите здесь.',
   'badge.workspaceWriteHint': 'Команды выполняются в песочнице рабочей области агента, включая команды, которые вы вводите здесь.',
+  directory: 'Выберите папку',
+  directoryPrimary: 'Основная',
+  directoryTitle: 'Выберите папку терминала',
+  close: 'Закрыть',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -196,4 +224,8 @@ export const pt = {
   'badge.sandbox': 'Sandbox',
   'badge.readOnlyHint': 'Os comandos são executados no sandbox somente leitura do agente, incluindo os que você digitar aqui.',
   'badge.workspaceWriteHint': 'Os comandos são executados no sandbox do espaço de trabalho do agente, incluindo os que você digitar aqui.',
+  directory: 'Escolher pasta',
+  directoryPrimary: 'Principal',
+  directoryTitle: 'Escolher pasta do terminal',
+  close: 'Fechar',
 } satisfies Record<keyof typeof en, string>

@@ -228,7 +228,7 @@ export function createElectronBuilderConfig(
       }
       // Runtime packages have a version independent of the desktop product's release series.
       await verifyDesktopRuntime(buildPaths.dsh,
-        preparedRuntimeVersion ?? runtimeVersion, { platform: resolvedPlatform, arch: resolvedArch })
+        runtimeVersion, { platform: resolvedPlatform, arch: resolvedArch })
       // Unsigned Windows builds skip electron-builder's afterSign hook.
       if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
     },

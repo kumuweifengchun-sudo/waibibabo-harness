@@ -1,10 +1,11 @@
 /** Sidebar terminal screen and connection recovery. */
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { Button, IconPlusOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, IconFolderCloseRegular, IconPlusOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { TerminalViewState, TerminalView } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { TerminalInjected } from './face.ts'
 import type {} from './locales.ts'
@@ -21,18 +22,62 @@ export type TerminalBodyProps = PropsRuntime<'sidebar.right.pane.tab'> & PropsLo
  * @param props - sidebar occurrence, model lookup and translated copy.
  * @returns the terminal screen and any pending or exceptional state.
  */
-export function TerminalBody({ useTabInfo, useTerminal, useTheme, view, t }: TerminalBodyProps): ReactNode {
+export function TerminalBody({ sessionId, useTabInfo, useTerminal, useTheme, useWorkspaces, view, t }: TerminalBodyProps): ReactNode {
   const { tab } = useTabInfo()
   const theme = useTheme(value => value)
+  const directories = useWorkspaces((snapshot) => {
+    const workspace = snapshot.items.find(item => item.sessionIds.includes(sessionId))
+    return workspace === undefined ? [] : (workspace.directories ?? [workspace.path])
+  })
+  const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false)
   const model = view(tab.id)
   const state = useTerminal(tab.id)
   useEffect(() => model.mount(), [model])
   if (state === undefined) return null
-  const newTerminal = <Button variant="primary" size={state.issue === 'missingTerminal' ? 'md' : 'sm'}
+  const multipleDirectories = directories.length > 1
+  const directoryItems: readonly MenuEntry[] = multipleDirectories
+    ? [
+      { type: 'label', id: 'directory-label', text: t('directory') },
+      ...directories.map((path, index) => {
+        const name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
+        const duplicate = directories.filter(item => (item.split(/[\\/]/).filter(Boolean).at(-1) ?? item) === name).length > 1
+        const meta = index === 0
+          ? (duplicate ? `${t('directoryPrimary')} · ${path}` : t('directoryPrimary'))
+          : (duplicate ? path : undefined)
+        return {
+          id: path,
+          icon: <IconFolderCloseRegular />,
+          label: <span className={css.directoryRow} title={path}>
+            <span className={css.directoryName}>{name}</span>
+            {meta !== undefined && <span className={css.directoryMeta}>{meta}</span>}
+          </span>,
+        }
+      }),
+    ]
+    : []
+  const newButton = <Button variant="primary" size={state.issue === 'missingTerminal' ? 'md' : 'sm'}
     icon={<span className={css.actionIcon} aria-hidden="true"><IconPlusOutlineRegular /></span>}
-    onClick={() => { tab.actions.openTab('terminal', { replaceTab: true }) }}>
+    aria-haspopup={multipleDirectories ? 'menu' : undefined}
+    aria-expanded={multipleDirectories ? directoryMenuOpen : undefined}
+    onClick={() => {
+      if (multipleDirectories) setDirectoryMenuOpen(value => !value)
+      else tab.actions.openTab('terminal', { replaceTab: true })
+    }}>
     {t('new')}
   </Button>
+  const newTerminal = multipleDirectories
+    ? <Menu
+      open={directoryMenuOpen} portal autoFocus
+      items={directoryItems}
+      selectedId={state.info?.cwd}
+      onClose={() => { setDirectoryMenuOpen(false) }}
+      onSelect={(cwd) => {
+        setDirectoryMenuOpen(false)
+        tab.actions.openTab('terminal', { replaceTab: true, params: { cwd } })
+      }}
+      anchor={newButton}
+    />
+    : newButton
   if (state.issue === 'missingTerminal') return <section className={css.root} data-sidebar-terminal>
     <div className={css.empty}>
       <svg width="36" height="36" viewBox="0 0 28 28" fill="none" aria-hidden="true">

@@ -943,3 +943,53 @@ it('reopens a failed roster stream when the connection resets', async () => {
   expect(seen).toHaveBeenCalledWith([agentTerminal])
   expect(h.remote.watch).toHaveBeenCalledTimes(2)
 })
+
+it('forwards an explicit cwd when creating a new terminal view', async () => {
+  storage()
+  const h = fixture()
+  const { service } = await h.service()
+  const view = service.view(sessionId, 'tab-cwd', 'content-cwd', undefined, info.shell.path, '/workspace/sub2api')
+  await expect.poll(() => vi.mocked(h.remote.create).mock.calls.length).toBe(1)
+  expect(vi.mocked(h.remote.create).mock.calls[0]?.[1]).toEqual({
+    id: view.id, shellPath: info.shell.path, cwd: '/workspace/sub2api', cols: 80, rows: 24,
+  })
+})
+
+it('tracks per-session adoption, detaches mirrored tabs without closing the Host, and reclaims control on foreground switch', async () => {
+  storage()
+  const h = fixture()
+  const sessionB = 'session-b' as SessionId
+  vi.mocked(h.remote.list).mockResolvedValue(success([info]))
+  const { service } = await h.service()
+  service.bind(sessionId, 'content-a', info.id)
+  expect(service.isRepresented(sessionId, info.id)).toBe(true)
+  expect(service.isRepresented(sessionB, info.id)).toBe(false)
+
+  service.bind(sessionB, 'content-b', info.id)
+  expect(service.isRepresented(sessionB, info.id)).toBe(true)
+
+  const viewA = service.view(sessionId, 'tab-a', 'content-a', info.id)
+  const detachA = viewA.mount()
+  await expect.poll(() => viewA.state.getSnapshot().phase).toBe('connected')
+
+  const viewB = service.view(sessionB, 'tab-b', 'content-b', info.id)
+  const detachB = viewB.mount()
+  await expect.poll(() => viewB.state.getSnapshot().phase).toBe('connected')
+  expect(h.remote.attach).toHaveBeenCalledTimes(2)
+
+  // Simulate Host downgrading viewA to read-only after viewB attached in the same window.
+  viewA.state.set({ ...viewA.state.getSnapshot(), writable: false })
+  service.activateSession(sessionId)
+  await expect.poll(() => vi.mocked(h.remote.attach).mock.calls.length).toBe(3)
+
+  // Detaching a mirrored tab removes local state without calling remote.close.
+  service.detachTab(sessionB, 'tab-b', 'content-b')
+  expect(h.remote.close).not.toHaveBeenCalled()
+  expect(service.isRepresented(sessionB, info.id)).toBe(false)
+  expect(service.isClosed(info.id)).toBe(false)
+
+  service.close(sessionId, 'tab-a', 'content-a', info.id)
+  expect(service.isClosed(info.id)).toBe(true)
+  detachA()
+  detachB()
+})

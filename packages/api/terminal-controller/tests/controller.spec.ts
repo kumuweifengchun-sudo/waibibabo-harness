@@ -24,7 +24,7 @@ const request = { id, cols: 80, rows: 24 }
 const signal = (): AbortSignal => new AbortController().signal
 
 function owner(ctx: Context, id = 'session', cwd?: string): Agent {
-  return { id: id as SessionId, ctx, session: { id: id as SessionId, header: { cwd } } } as unknown as Agent
+  return { id: id as SessionId, ctx, session: { id: id as SessionId, header: { id: id as SessionId, cwd } } } as never
 }
 
 function fakeHandle() {
@@ -991,6 +991,82 @@ describe('Agent terminals', () => {
     expect((await roster.next()).value).toEqual([])
     abort.abort()
     expect(await roster.next()).toEqual({ done: true, value: undefined })
+  })
+
+  it('shares workspace user terminals across sessions, supports explicit workspace directories, and isolates agent terminals', async () => {
+    const { ctx, controller, subprocess } = fixture()
+    const workspaces = [
+      {
+        id: 'ws-main' as import('@deepseek-ai/dsh-workspace/types').WorkspaceId,
+        path: '/projects/main',
+        directories: ['/projects/main', '/projects/sub2api'],
+        sessionIds: ['session-a' as SessionId, 'session-b' as SessionId],
+      },
+      {
+        id: 'ws-other' as import('@deepseek-ai/dsh-workspace/types').WorkspaceId,
+        path: '/projects/other',
+        directories: ['/projects/other'],
+        sessionIds: ['session-other' as SessionId],
+      },
+    ]
+    ctx.provide('workspaceRegistry', {
+      list: () => workspaces,
+      forSession: (header: { id: SessionId }) => workspaces.find(workspace => workspace.sessionIds.includes(header.id)),
+    } as never)
+    ctx.provide('fs', {
+      resolve: async (path: string) => ({ displayPath: path }),
+      stat: async (target: { displayPath: string }) => target.displayPath === '/projects/missing' ? undefined : { type: 'directory' },
+      processPath: (target: { displayPath: string }) => target.displayPath,
+    } as never)
+    const agentA = owner(ctx, 'session-a', '/projects/main')
+    const agentB = owner(ctx, 'session-b', '/projects/main')
+    const agentOther = owner(ctx, 'session-other', '/projects/other')
+    const watchB = new AbortController()
+    const rosterB = controller.watch(agentB.id, watchB.signal)[Symbol.asyncIterator]()
+    expect((await rosterB.next()).value).toEqual([])
+
+    const created = await controller.create(agentA, { id, cwd: '/projects/sub2api', cols: 80, rows: 24 }, signal())
+    expect(created).toMatchObject({
+      id, cwd: '/projects/sub2api', title: 'bash · sub2api', workspaceId: 'ws-main', origin: 'user',
+    })
+    expect(subprocess.spawnTerminal).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/projects/sub2api' }))
+    expect((await rosterB.next()).value).toEqual([expect.objectContaining({ id, cwd: '/projects/sub2api', workspaceId: 'ws-main' })])
+    expect(controller.list(agentB.id)).toEqual([created])
+    expect(controller.list(agentOther.id)).toEqual([])
+
+    // Session B can retain, attach, rename, and close the workspace terminal created in Session A.
+    const hold = controller.retain(agentB.id, id, signal())[Symbol.asyncIterator]()
+    expect((await hold.next()).value).toEqual({ type: 'retained' })
+    await hold.return?.()
+    controller.rename(agentB, id, 'api-server')
+    expect((await rosterB.next()).value).toEqual([expect.objectContaining({ id, title: 'api-server' })])
+    const attachment = attachController(agentB, id, signal())[Symbol.asyncIterator]()
+    expect((await attachment.next()).value).toMatchObject({ type: 'snapshot', info: { id, title: 'api-server' } })
+    await attachment.return?.()
+
+    // Reject directories outside the workspace, invalid paths, or missing directories.
+    await expect(controller.create(agentA, { id: 'bad-outside' as WebTerminalId, cwd: '/projects/other', cols: 80, rows: 24 }, signal()))
+      .rejects.toThrow('Selected directory does not belong to this workspace')
+    await expect(controller.create(agentA, { id: 'bad-empty' as WebTerminalId, cwd: '   ', cols: 80, rows: 24 }, signal()))
+      .rejects.toThrow('Invalid terminal working directory')
+    workspaces[0]!.directories.push('/projects/missing')
+    await expect(controller.create(agentA, { id: 'bad-missing' as WebTerminalId, cwd: '/projects/missing', cols: 80, rows: 24 }, signal()))
+      .rejects.toThrow('Terminal working directory does not exist')
+
+    // Agent terminals remain private to their owning Session and never leak to sibling Sessions in the same workspace.
+    const agentTerm = await controller.openForAgent(agentA, {
+      title: 'agent-only', cols: 80, rows: 24, policy: { mode: 'danger-full-access', workspaceRoot: '/projects/main' }, preferredShells: [],
+    }, signal())
+    expect(controller.list(agentA.id).map(item => item.id)).toEqual([agentTerm.id, id])
+    expect(controller.list(agentB.id).map(item => item.id)).toEqual([id])
+    expect(() => { controller.rename(agentB, agentTerm.id, 'hijack') }).toThrow('Terminal no longer exists')
+    await agentTerm.close()
+
+    await controller.close(agentB, id)
+    expect((await rosterB.next()).value).toEqual([])
+    expect(controller.list(agentA.id)).toEqual([])
+    watchB.abort()
+    expect(await rosterB.next()).toEqual({ done: true, value: undefined })
   })
 })
 

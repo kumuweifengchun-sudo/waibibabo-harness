@@ -52,8 +52,10 @@ export class ClientTerminals extends Service {
   private readonly holds = new Map<SessionId, Map<WebTerminalId, TerminalWindowHold>>()
   private readonly releasing = new Set<Promise<void>>()
   private readonly rosters: TerminalRosters
-  /** Terminals this window bound to a tab before any view mounted. */
-  private readonly adopted = new Set<WebTerminalId>()
+  /** Terminals each Session bound to a tab before any view mounted. */
+  private readonly adopted = new Map<SessionId, Set<WebTerminalId>>()
+  /** Most recent Session in this window that attached to each Host terminal. */
+  private readonly lastAttachedBy = new Map<WebTerminalId, SessionId>()
   private openTabs: readonly { sessionId: SessionId; tabId: string; contentId: string }[] = []
 
   /**
@@ -85,6 +87,8 @@ export class ClientTerminals extends Service {
       const detaching = [...this.views.values()].flatMap(views => [...views.values()].map(view => view.dispose()))
       this.views.clear()
       this.bindings.clear()
+      this.adopted.clear()
+      this.lastAttachedBy.clear()
       const holds = [...this.holds.values()].flatMap(holds => [...holds.values()].map(hold => hold.dispose()))
       this.holds.clear()
       await Promise.all([...listing, ...detaching, ...holds, this.rosters.dispose(), ...this.releasing, ...this.closing.values()])
@@ -99,9 +103,17 @@ export class ClientTerminals extends Service {
    * @param contentId - globally unique content identity; layout-local tab ids are not persistence keys.
    * @param terminalId - existing Host identity when restoring a listed terminal; otherwise reuse the saved content identity.
    * @param shellPath - explicit shell for a new terminal; restored terminals retain their own shell.
+   * @param cwd - explicit initial directory for a new terminal; restored terminals retain their own directory.
    * @returns its observable state and terminal commands.
    */
-  view(sessionId: SessionId, key: string, contentId: string, terminalId?: WebTerminalId, shellPath?: string): TerminalView {
+  view(
+    sessionId: SessionId,
+    key: string,
+    contentId: string,
+    terminalId?: WebTerminalId,
+    shellPath?: string,
+    cwd?: string,
+  ): TerminalView {
     let views = this.views.get(sessionId)
     if (views === undefined) { views = new Map(); this.views.set(sessionId, views) }
     let view = views.get(key)
@@ -110,7 +122,7 @@ export class ClientTerminals extends Service {
       const id = saved ?? randomUUID() as WebTerminalId
       this.bindings.set(sessionId, contentId, id)
       view = new TerminalView(sessionId, this.remote, this.ctx.remote, this.inventory(sessionId), id, saved === undefined, shellPath,
-        signal => this.hold(sessionId, id).ready(signal))
+        signal => this.hold(sessionId, id).ready(signal), cwd, () => { this.lastAttachedBy.set(id, sessionId) })
       views.set(key, view)
       this.reconcileHolds()
       void view.refresh()
@@ -146,20 +158,48 @@ export class ClientTerminals extends Service {
    */
   bind(sessionId: SessionId, contentId: string, id: WebTerminalId): void {
     this.bindings.set(sessionId, contentId, id)
-    this.adopted.add(id)
+    let set = this.adopted.get(sessionId)
+    if (set === undefined) { set = new Set(); this.adopted.set(sessionId, set) }
+    set.add(id)
     this.reconcileHolds()
   }
 
   /**
-   * Report whether this window already shows, binds or is closing a terminal.
+   * Report whether this Session already shows or binds a terminal, or this window is closing it.
    * @param sessionId - owning Session.
    * @param id - Host terminal identity.
-   * @returns true when opening another tab for it would duplicate or revive it.
+   * @returns true when opening another tab for it in this Session would duplicate or revive it.
    */
   isRepresented(sessionId: SessionId, id: WebTerminalId): boolean {
-    if (this.adopted.has(id) || this.closed.has(id) || this.closing.has(id)) return true
+    if (this.adopted.get(sessionId)?.has(id) === true || this.closed.has(id) || this.closing.has(id)) return true
     if ([...this.views.get(sessionId)?.values() ?? []].some(view => view.id === id)) return true
     return this.openTabs.some(tab => tab.sessionId === sessionId && this.bindings.get(sessionId, tab.contentId) === id)
+  }
+
+  /**
+   * Report whether this window has already requested closure for a terminal.
+   * @param id - Host terminal identity.
+   * @returns true while closing or after closure was requested in this window.
+   */
+  isClosed(id: WebTerminalId): boolean {
+    return this.closed.has(id) || this.closing.has(id)
+  }
+
+  /**
+   * Reclaim writable input control for mounted views in a Session returning to foreground
+   * after another Session in this same window attached to the same workspace terminal.
+   * @param sessionId - Session that just became foreground.
+   */
+  activateSession(sessionId: SessionId): void {
+    const views = this.views.get(sessionId)
+    if (views === undefined) return
+    for (const view of views.values()) {
+      const state = view.state.getSnapshot()
+      const holder = this.lastAttachedBy.get(view.id)
+      if (holder !== undefined && holder !== sessionId && state.phase === 'connected' && state.info?.state === 'running' && !state.writable) {
+        view.connect()
+      }
+    }
   }
 
   private inventory(sessionId: SessionId): TerminalInventory {
@@ -204,11 +244,34 @@ export class ClientTerminals extends Service {
     if (id === undefined) return
     const request: TerminalCloseRequest = { sessionId, id, title: view?.state.getSnapshot().title ?? key }
     this.closed.add(id)
+    this.lastAttachedBy.delete(id)
+    this.adopted.get(sessionId)?.delete(id)
     this.requests.save(request)
     this.bindings.delete(sessionId, contentId)
     views?.delete(key)
     if (views?.size === 0) this.views.delete(sessionId)
     this.cleanup(request, view)
+    this.reconcileHolds()
+  }
+
+  /**
+   * Release a mirrored tab occurrence without requesting Host process termination.
+   * @param sessionId - Session whose mirrored tab is closing.
+   * @param key - sidebar occurrence key.
+   * @param contentId - globally unique content identity whose binding is removed.
+   */
+  detachTab(sessionId: SessionId, key: string, contentId: string): void {
+    const views = this.views.get(sessionId)
+    const view = views?.get(key)
+    const id = view?.id ?? this.bindings.get(sessionId, contentId)
+    this.bindings.delete(sessionId, contentId)
+    if (id !== undefined) this.adopted.get(sessionId)?.delete(id)
+    views?.delete(key)
+    if (views?.size === 0) this.views.delete(sessionId)
+    if (view !== undefined) {
+      const disposing = view.dispose().finally(() => { this.releasing.delete(disposing) })
+      this.releasing.add(disposing)
+    }
     this.reconcileHolds()
   }
 
