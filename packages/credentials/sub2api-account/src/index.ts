@@ -4,7 +4,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type { CredentialKey } from '@deepseek-ai/dsh-credentials'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { LlmError, resolveImageAttachmentAccess, type AdapterRegistrationHandle, type LlmModelInfo } from '@deepseek-ai/dsh-llm'
+import { LlmError, resolveImageAttachmentAccess, type AdapterRegistrationHandle, type GenerateOptions, type LlmModelInfo, type PreparedAdapterCall, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { PiAiAdapter } from '@deepseek-ai/dsh-llm-pi-ai'
 import { resolveProfiles, type ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai/config'
 import { authContextFrom, credentialStoreFrom } from '@deepseek-ai/dsh-llm-pi-ai/auth'
@@ -33,9 +33,9 @@ import { usagePage, usageParameters } from './usage.ts'
 import { detectGateway, gatewayEndpoints, type GatewayRoute } from './gateways.ts'
 import { ResponsesTransport } from './responses-transport.ts'
 import { imageRequest, imageResult } from './images.ts'
-import { checkoutView, orderPage, orderRequest, paymentLaunch, paymentOrder, platformId, platformPageQuery, rechargeBatch, rechargeBatchOffer, rechargeBatchRequest, rechargeBatches, rechargeQuoteBody, subscriptions } from './commerce.ts'
+import { businessQrImageDataUrl, businessSuffix, checkoutView, dailyCheckInStatus, orderPage, orderRequest, paymentLaunch, paymentOrder, platformId, platformPageQuery, rechargeBatch, rechargeBatchOffer, rechargeBatchRequest, rechargeBatches, rechargeQuoteBody, subscriptions } from './commerce.ts'
 import { invoiceAmount, invoiceDownload, invoiceForm, invoicePage, invoiceQuote, invoiceView } from './invoices.ts'
-import type { CheckoutView, GatewayEndpoint, GatewayId, GatewayView, ImageRequest, ImageResult, InvoiceFileId, InvoiceId, InvoicePage,
+import type { CheckoutView, DailyCheckInStatus, GatewayEndpoint, GatewayId, GatewayView, ImageRequest, ImageResult, InvoiceFileId, InvoiceId, InvoicePage,
   InvoiceQuote, InvoiceRequest, InvoiceView, OrderPage, OrderRequest, PaymentLaunch, PaymentOrder, PaymentOrderId, PlatformFile,
   PaymentChannelId, PlatformPageQuery, PlatformResult, RechargeBatch, RechargeBatchAction, RechargeBatchId, RechargeOffer, SubscriptionView } from './platform-types.ts'
 import type { AccountConnectionView, AccountFailure, AccountGroup, AccountView, MediaFeaturesView, ModelLimits, ModelProtocolChoice,
@@ -52,6 +52,7 @@ declare module '@deepseek-ai/cordis' {
 const RECORD = brandString<CredentialKey>('sub2api-account/desktop')
 const CONNECTION_RECORD = brandString<CredentialKey>('sub2api-account/connection')
 const CATALOG_RECORD = brandString<CredentialKey>('sub2api-account/catalog')
+const CODEX_MANIFEST_CLIENT_VERSION = '0.177.3'
 const storedConnection = z.object({
   issuer: z.string(),
   origin: z.string().nullable(),
@@ -84,6 +85,7 @@ const storedCatalog = z.object({
   groups: z.array(z.object({
     id: z.string().regex(/^[1-9]\d*$/), name: z.string(), platform: z.string(),
     imageGeneration: z.boolean(), videoGeneration: z.boolean().optional(),
+    antigravityOnly: z.boolean().optional(),
   })),
   gateways: z.array(z.object({
     id: z.string(), name: z.string(), origin: z.string(), description: z.string(), insecure: z.boolean(),
@@ -94,14 +96,18 @@ const desktopSnapshotResponse = z.object({
   gateways: z.unknown(),
   groups: z.array(z.object({
     id: z.number().int().positive(), name: z.string(), platform: z.string(), allow_image_generation: z.boolean().optional(),
+    antigravity_only: z.boolean().optional(),
   })),
   models: z.record(z.string(), modelsResponse.shape.data),
 })
 const profileResponse = z.object({
   id: z.number().int().positive(), email: z.string(), username: z.string().optional(), balance: z.number(),
 })
+const publicFeatureSettings = z.object({
+  invoice_enabled: z.boolean().optional(),
+})
 const groupsResponse = z.array(z.object({ id: z.number().int().positive(), name: z.string(), platform: z.string(),
-  allow_image_generation: z.boolean().optional() }))
+  allow_image_generation: z.boolean().optional(), antigravity_only: z.boolean().optional() }))
 const usageResponse = z.object({
   today_requests: z.number(), today_actual_cost: z.number(), total_requests: z.number(), total_actual_cost: z.number(),
 })
@@ -130,19 +136,84 @@ function mapGroups(groups: z.infer<typeof groupsResponse>): AccountGroup[] {
     id: String(group.id) as Sub2apiGroupId, name: group.name, platform: group.platform,
     imageGeneration: group.allow_image_generation === true && IMAGE_PLATFORMS.has(group.platform),
     videoGeneration: group.allow_image_generation === true && (group.platform === 'minimax' || group.platform === 'composite'),
+    ...(group.platform === 'antigravity' && group.antigravity_only === true ? { antigravityOnly: true } : {}),
   }))
+}
+
+function selectDefaultGroup(groups: readonly AccountGroup[], preferred?: string | null): Sub2apiGroupId | null {
+  const retained = preferred !== undefined && preferred !== null
+    ? groups.find(group => group.id === preferred)?.id
+    : undefined
+  return retained ?? groups.find(group => group.antigravityOnly !== true)?.id ?? groups[0]?.id ?? null
+}
+
+function formatClientRestrictedMessage(rawMessage: string, group?: AccountGroup): string {
+  const target = group === undefined ? '当前分组' : `当前分组「${group.name}」`
+  if (/antigravity_client_only|official\s+antigravity\s+clients/iu.test(rawMessage) || group?.antigravityOnly === true) {
+    return `${target}仅限官方 Antigravity 客户端调用（403），暂不支持在 WSS 中使用，请切换到其他模型分组或联系管理员关闭客户端限制`
+  }
+  if (/claude\s+code\s+clients/iu.test(rawMessage)) {
+    return `${target}仅限 Claude Code 客户端调用（403），暂不支持在 WSS 中使用，请切换到其他模型分组`
+  }
+  if (/codex\s+official\s+clients|codex_client_not_allowed|codex\s+clients\s+are\s+not\s+allowed/iu.test(rawMessage)) {
+    return `${target}触发了 Codex 客户端限制（403），暂不支持在 WSS 中使用，请切换到其他模型分组`
+  }
+  return `${target}开启了客户端访问限制（403），暂不支持在 WSS 中调用，请切换到其他模型分组`
 }
 
 class PlatformPiAiAdapter extends PiAiAdapter {
   constructor(
     options: ConstructorParameters<typeof PiAiAdapter>[0],
     private readonly listForProvider: (provider: string) => readonly LlmModelInfo[],
+    private readonly groupForProvider: (provider: string) => AccountGroup | undefined,
   ) {
     super(options)
   }
 
   override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     return Promise.resolve(this.listForProvider(provider))
+  }
+
+  override async prepareCall(provider: string, model: string, signal?: AbortSignal): Promise<PreparedAdapterCall> {
+    const prepared = await super.prepareCall(provider, model, signal)
+    return {
+      ...prepared,
+      stream: options => this.formatFailures(options.provider, prepared.stream(options)),
+    }
+  }
+
+  override stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    return this.formatFailures(options.provider, super.stream(options))
+  }
+
+  private async * formatFailures(provider: string, chunks: AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
+    const group = this.groupForProvider(provider)
+    try {
+      for await (const chunk of chunks) {
+        if (chunk.type === 'finish' && chunk.reason.kind === 'error' && chunk.reason.failure.code === 'CLIENT_RESTRICTED') {
+          yield {
+            ...chunk,
+            reason: {
+              kind: 'error',
+              failure: {
+                ...chunk.reason.failure,
+                message: formatClientRestrictedMessage(chunk.reason.failure.message, group),
+              },
+            },
+          }
+          continue
+        }
+        yield chunk
+      }
+    } catch (error: unknown) {
+      if (error instanceof LlmError && error.code === 'CLIENT_RESTRICTED') {
+        throw new LlmError(formatClientRestrictedMessage(error.message, group), 'CLIENT_RESTRICTED', {
+          ...error.failure,
+          cause: error,
+        })
+      }
+      throw error
+    }
   }
 }
 
@@ -158,6 +229,7 @@ export class Sub2apiAccount extends TypertRemoteService {
   private deviceId: string | undefined
   private imageGenerationEnabled = true
   private videoGenerationEnabled = true
+  private invoiceEnabled = true
   private mediaTools: MediaToolsHandle | undefined
   private desktopCatalogUnsupported = false
   private desktopSnapshotUnsupported = false
@@ -208,7 +280,7 @@ export class Sub2apiAccount extends TypertRemoteService {
     this.accountOrigins = [...new Set([this.issuer,
       ...this.options.accountOrigins.map(value => platformOrigin(value, this.options.allowLoopbackHttp))])]
     this.http = this.accountClient()
-    this.view = { productName: this.options.productName, platformOrigin: this.issuer, connection: this.connectionView(), mediaFeatures: this.mediaFeaturesView(), status: 'signed-out', authorizationUrl: null,
+    this.view = { productName: this.options.productName, platformOrigin: this.issuer, connection: this.connectionView(), mediaFeatures: this.mediaFeaturesView(), invoiceEnabled: this.invoiceEnabled, status: 'signed-out', authorizationUrl: null,
       profile: null, groups: [], selectedGroup: null, hiddenGroups: [], models: [], modelProtocols: [],
       imageUploadLimits: { maxCount: this.options.imageReferenceMaxCount, maxBytes: this.options.imageReferenceLimitBytes },
       mediaPollIntervalMs: this.options.mediaPollIntervalMs,
@@ -283,6 +355,9 @@ export class Sub2apiAccount extends TypertRemoteService {
       const profile = this.profiles.get(provider)
       const models = profile?.piProvider?.getModels() ?? []
       return models.map(model => ({ provider, id: model.id, name: model.name, inputModalities: [...model.input] }))
+    }, (provider) => {
+      const groupId = this.providerGroup(provider)
+      return groupId === undefined ? undefined : this.view.groups.find(group => group.id === groupId)
     })
     ctx.effect(() => async () => {
       this.lifetime.abort()
@@ -352,8 +427,9 @@ export class Sub2apiAccount extends TypertRemoteService {
           id: group.id as Sub2apiGroupId, name: group.name, platform: group.platform,
           imageGeneration: group.imageGeneration && IMAGE_PLATFORMS.has(group.platform),
           ...(group.videoGeneration !== undefined && { videoGeneration: group.videoGeneration }),
+          ...(group.platform === 'antigravity' && group.antigravityOnly === true && { antigravityOnly: true }),
         }))
-        const selected = groups.find(group => group.id === session.groupId)?.id ?? groups[0]?.id ?? null
+        const selected = selectDefaultGroup(groups, session.groupId)
         const inferenceOrigin = this.cachedInferenceOrigin(cached.activeInferenceOrigin)
         if (inferenceOrigin !== undefined) {
           this.publish({
@@ -562,8 +638,10 @@ export class Sub2apiAccount extends TypertRemoteService {
       etag: this.catalogEtag,
       ...(this.activeInferenceOrigin !== undefined && { activeInferenceOrigin: this.activeInferenceOrigin }),
       profile: { id: profile.id, name: profile.name, email: profile.email, balance: profile.balance },
-      groups: this.view.groups.map(({ id, name, platform, imageGeneration, videoGeneration }) => ({
-        id, name, platform, imageGeneration, ...(videoGeneration !== undefined && { videoGeneration }),
+      groups: this.view.groups.map(({ id, name, platform, imageGeneration, videoGeneration, antigravityOnly }) => ({
+        id, name, platform, imageGeneration,
+        ...(videoGeneration !== undefined && { videoGeneration }),
+        ...(antigravityOnly === true && { antigravityOnly: true }),
       })),
       ...(this.gateways !== undefined && { gateways: this.gateways.map(endpoint => ({ ...endpoint })) }),
       catalogs: Object.fromEntries(this.groupCatalogs),
@@ -1036,7 +1114,7 @@ export class Sub2apiAccount extends TypertRemoteService {
       this.gateways = snapshot.gateways
       this.groupCatalogs.clear()
       for (const [id, entries] of snapshot.models) this.groupCatalogs.set(id, entries)
-      const selected = snapshot.groups.find(group => group.id === this.session?.groupId)?.id ?? snapshot.groups[0]?.id ?? null
+      const selected = selectDefaultGroup(snapshot.groups, this.session?.groupId)
       this.publish({ groups: snapshot.groups, selectedGroup: selected })
       if (selected !== this.session.groupId) {
         await this.save({ ...this.session, groupId: selected })
@@ -1057,9 +1135,14 @@ export class Sub2apiAccount extends TypertRemoteService {
       this.authenticated('/api/v1/desktop/profile').then(value => parse(profileResponse, value)),
       this.fetchDesktopSnapshot(),
       this.authenticated('/api/v1/desktop/usage').then(value => parse(usageResponse, value)),
+      this.http.request('/api/v1/settings/public').then(value => parse(publicFeatureSettings, value)),
     ])
     const profile = settled(results[0])
     const snapshot = settled(results[1])
+    const publicSettingsResult = results[3]
+    if (publicSettingsResult.status === 'fulfilled' && publicSettingsResult.value.invoice_enabled !== undefined) {
+      this.invoiceEnabled = publicSettingsResult.value.invoice_enabled
+    }
     let visible: AccountGroup[]
     if (snapshot.kind === 'updated') {
       this.catalogEtag = snapshot.etag
@@ -1079,8 +1162,8 @@ export class Sub2apiAccount extends TypertRemoteService {
     const usageResult = results[2]
     const usage = usageResult.status === 'fulfilled' ? usageResult.value : undefined
     if (revision !== this.revision || selectionRevision !== this.selectionRevision) return
-    const selected = visible.find(group => group.id === this.session?.groupId)?.id ?? visible[0]?.id ?? null
-    this.publish({ status: 'signed-in', error: null, balanceStale: false,
+    const selected = selectDefaultGroup(visible, this.session?.groupId)
+    this.publish({ status: 'signed-in', error: null, balanceStale: false, invoiceEnabled: this.invoiceEnabled,
       profile: { id: String(profile.id) as Sub2apiUserId,
         name: profile.username || profile.email, email: profile.email, balance: profile.balance },
       groups: visible, selectedGroup: selected,
@@ -1297,6 +1380,10 @@ export class Sub2apiAccount extends TypertRemoteService {
       return { ok: true, data }
     } catch (error) {
       const code = error instanceof AccountError ? error.code : 'network'
+      if (code === 'invoice-disabled' && revision === this.revision && !this.lifetime.signal.aborted) {
+        this.invoiceEnabled = false
+        this.publish({ invoiceEnabled: false })
+      }
       return { ok: false, error: mutation && ['network', 'timeout', 'server', 'protocol'].includes(code) ? 'uncertain'
         : code === 'credentials' || code === 'validation' ? validation : code }
     }
@@ -1366,7 +1453,7 @@ export class Sub2apiAccount extends TypertRemoteService {
     try {
       const path = `/api/v1/desktop/groups/${groupId}/models`
       const listed = parse(modelsResponse, await this.authenticated(path, undefined, signal)).data
-      return await enrichModelCatalog(listed, () => this.authenticated(`${path}?client_version=0.172.0`, undefined, signal,
+      return await enrichModelCatalog(listed, () => this.authenticated(`${path}?client_version=${CODEX_MANIFEST_CLIENT_VERSION}`, undefined, signal,
         { timeoutMs: this.options.connectionProbeTimeoutMs }), signal)
     } catch (error) {
       if (error instanceof AccountError && error.code === 'unavailable') {
@@ -1399,7 +1486,7 @@ export class Sub2apiAccount extends TypertRemoteService {
         const listed = route.catalog ?? parse(modelsResponse, await route.client.request('/v1/models', {
           token: await this.key(groupId), ...signal === undefined ? {} : { signal },
         })).data
-        return await enrichModelCatalog(listed, async () => route.client.request('/v1/models?client_version=0.172.0', {
+        return await enrichModelCatalog(listed, async () => route.client.request(`/v1/models?client_version=${CODEX_MANIFEST_CLIENT_VERSION}`, {
           token: await this.key(groupId), timeoutMs: this.options.connectionProbeTimeoutMs, ...(signal && { signal }),
         }), signal)
       })()
@@ -1571,11 +1658,64 @@ export class Sub2apiAccount extends TypertRemoteService {
   getOrder(id: PaymentOrderId, verify: boolean, ledger?: boolean): Promise<PlatformResult<PaymentOrder>> {
     return this.feature(async () => {
       const order = paymentOrder(await this.authenticated('/api/v1/desktop/payment/orders/' + platformId(id)))
-      if (!verify) return order
+      if (!verify || (!ledger && order.businessAttemptsLeft !== undefined)) return order
       if (ledger && !['alipay', 'alipay_direct'].includes(order.method)) throw new AccountError('validation')
       const path = ledger ? '/verify-alipay-ledger' : '/verify'
       return paymentOrder(await this.authenticated('/api/v1/desktop/payment/orders' + path, { out_trade_no: order.number }))
     })
+  }
+
+  /** Verify an owned Alipay business QR order by submitting the last 6 digits of the Alipay trade number.
+   * @param id - Owned order identifier.
+   * @param suffix - Last 6 digits of the payer's Alipay transaction number.
+   * @returns updated order state and remaining verification attempts.
+   */
+  @Remote
+  verifyBusinessPayment(id: PaymentOrderId, suffix: string): Promise<PlatformResult<PaymentOrder>> {
+    return this.feature(async () => paymentOrder(await this.authenticated('/api/v1/desktop/payment/orders/verify-business', {
+      order_id: Number(platformId(id)), suffix: businessSuffix(suffix),
+    })))
+  }
+
+  /** Fetch the original merchant QR image attached to an owned pending Alipay business QR order.
+   * @param id - Owned order identifier.
+   * @returns validated data URL carrying the original PNG, JPEG or WebP image bytes.
+   */
+  @Remote
+  getBusinessQrImage(id: PaymentOrderId): Promise<PlatformResult<string>> {
+    return this.feature(async () => {
+      const data = await this.withAccess(token => this.http.file(
+        '/api/v1/desktop/payment/orders/' + platformId(id) + '/business-qr-image',
+        { token, maxBytes: 10 * 1024 * 1024 },
+      ))
+      return businessQrImageDataUrl(data.bytes, data.mime)
+    })
+  }
+
+  /** Read today's daily check-in status and optional calendar history for the signed-in account.
+   * @param history - Include full check-in records, total reward and longest streak when true.
+   * @param signal - Client cancellation.
+   * @returns platform check-in status.
+   */
+  @Remote
+  getDailyCheckIn(history?: boolean, signal?: AbortSignal): Promise<PlatformResult<DailyCheckInStatus>> {
+    return this.feature(async () => dailyCheckInStatus(await this.authenticated(
+      '/api/v1/desktop/check-in' + (history ? '?history=true' : ''), undefined, signal,
+    )))
+  }
+
+  /** Claim today's manual daily check-in reward and refresh balance when newly credited.
+   * @returns authoritative check-in status including whether this call newly claimed the reward.
+   */
+  @Remote
+  claimDailyCheckIn(): Promise<PlatformResult<DailyCheckInStatus>> {
+    return this.feature(async () => {
+      const status = dailyCheckInStatus(await this.authenticated('/api/v1/desktop/check-in', {}))
+      if (status.claimed && status.reward > 0 && this.view.profile !== null) {
+        this.publish({ profile: { ...this.view.profile, balance: status.balance }, balanceStale: false })
+      }
+      return status
+    }, true)
   }
 
   /** Cancel an owned pending payment order through the platform's existing rules.
@@ -1913,8 +2053,9 @@ export class Sub2apiAccount extends TypertRemoteService {
       await this.clearCatalogCache()
       this.session = undefined
       this.tokenFlight = undefined
+      this.invoiceEnabled = true
       this.clearRoutes()
-      this.publish({ status: 'signed-out', profile: null, groups: [], selectedGroup: null, hiddenGroups: [], usage: null, usageError: null, error: null })
+      this.publish({ status: 'signed-out', invoiceEnabled: true, profile: null, groups: [], selectedGroup: null, hiddenGroups: [], usage: null, usageError: null, error: null })
       if (session === undefined) return
       try {
         await this.http.request('/api/v1/desktop/oauth/revoke', { body: new URLSearchParams({ client_id: session.clientId, token: session.refreshToken }), empty: true })

@@ -148,6 +148,12 @@ export interface PaymentLaunch {
   readonly expiresAt: string
   readonly paymentUrl: string | null
   readonly qrCode: string | null
+  /** Optional 6-digit Alipay transfer remark code for manual HarmonyOS memo entry. */
+  readonly alipayMemoCode?: string
+  /** Remaining 6-digit trade suffix verification attempts for Alipay business QR orders. */
+  readonly businessAttemptsLeft?: number
+  /** Whether the server hosts an original merchant QR image for this order. */
+  readonly businessQrImage?: boolean
 }
 /** Display-safe platform order. */
 export interface PaymentOrder {
@@ -161,6 +167,10 @@ export interface PaymentOrder {
   readonly method: string
   readonly createdAt: string
   readonly expiresAt: string
+  /** Optional 6-digit Alipay transfer remark code for manual HarmonyOS memo entry. */
+  readonly alipayMemoCode?: string
+  /** Remaining 6-digit trade suffix verification attempts for Alipay business QR orders. */
+  readonly businessAttemptsLeft?: number
 }
 /** Server-priced recharge in minor currency units. */
 export interface RechargeQuote {
@@ -259,3 +269,30 @@ export interface InvoiceRequest {
 }
 /** Authenticated file content returned without exposing desktop credentials. */
 export interface PlatformFile { readonly name: string; readonly mime: string; readonly base64: string }
+/** One completed daily check-in reward entry. */
+export interface DailyCheckInRecord {
+  readonly date: string
+  readonly reward: number
+  readonly automatic: boolean
+}
+/** Aggregated daily check-in history returned when requested with history=true. */
+export interface DailyCheckInHistory {
+  readonly records: readonly DailyCheckInRecord[]
+  readonly totalReward: number
+  readonly longestStreak: number
+}
+/** Account daily check-in status and optional history calendar. */
+export interface DailyCheckInStatus {
+  readonly enabled: boolean
+  readonly today: string
+  readonly resetAt: string
+  readonly timezone: string
+  readonly checkedIn: boolean
+  readonly reward: number
+  readonly claimed: boolean
+  readonly autoBySpend: boolean
+  readonly spendThreshold: number
+  readonly spent: number
+  readonly balance: number
+  readonly history?: DailyCheckInHistory
+}

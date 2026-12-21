@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import { FiberState, type Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentOptions, CreateAgentOptions, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { contentHasImage, createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Session, SessionId, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
@@ -1376,7 +1376,6 @@ export class SubagentManager {
       options.signal.throwIfAborted()
       const result = await this.locks.run(childId, async () => {
         if (childId === root.id) {
-          if (contentHasImage(content)) await this.assertImageCapable(root, options.signal)
           options.signal.throwIfAborted()
           options.authorize?.()
           this.assertAdmitting(root)
@@ -1392,9 +1391,6 @@ export class SubagentManager {
         }
         if (activation.root !== root) throw new SubagentError('target belongs to another subagent tree', 'UNAUTHORIZED')
         requireLocalActivation(activation)
-        if (activation.closing === undefined && contentHasImage(content)) {
-          await this.assertImageCapable(requireLocalActivation(activation).handle.agent, options.signal)
-        }
         if (activation.closing !== undefined) return { closing: activation.closing }
         const messageId = this.submitAdmitted(activation, content, options, root)
         return { messageId }
@@ -1499,12 +1495,6 @@ export class SubagentManager {
     commit?: () => void,
   ): Promise<MessageId> {
     try {
-      if (contentHasImage(content)) {
-        await this.assertImageCapable(requireLocalActivation(activation).handle.agent, options.signal)
-        if (activation.closing !== undefined) {
-          throw new SubagentError(`subagent "${activation.childId}" is closing`, 'ACTIVATION_CLOSING')
-        }
-      }
       const messageId = this.submitAdmitted(activation, content, options, parent)
       commit?.()
       this.accept(activation)
@@ -1539,26 +1529,6 @@ export class SubagentManager {
     }
     options.onAccepted?.()
     return message.id
-  }
-
-  /** Refuse image content for the selection held through inbox admission. */
-  private async assertImageCapable(
-    agent: Agent,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const selection = agent.model.current()
-    if (selection === undefined) return
-    const { provider, model } = selection
-    const llm = this.ctx.get('llm')
-    /* v8 ignore next -- without an LLM registry, delivery defers to projection. */
-    if (llm === undefined) return
-    const info = await llm.resolveModelInfo(provider, model, signal)
-    if (info.inputModalities !== undefined && !info.inputModalities.includes('image')) {
-      throw new SubagentError(
-        `Model "${model}" does not support image input.`,
-        'MODEL_DOES_NOT_SUPPORT_IMAGES',
-      )
-    }
   }
 
   /** Resolve the persistence service continuable children require, or fail loud. */

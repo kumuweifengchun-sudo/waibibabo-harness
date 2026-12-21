@@ -1104,7 +1104,25 @@ describe('provider profile lifecycle', () => {
     expect(LlmError.fromFailure({ message: 'x', code: 'X' })).toBeInstanceOf(Error)
   })
 
-  it('rejects unsupported or unresolved image input before provider I/O', async () => {
+  it('sends the image bytes even when pi-ai lists only text input', async () => {
+    const server = await mockServer([{ status: 401, body: JSON.stringify({ error: { message: 'mock failure' } }) }])
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: { deepseek: { apiKeyEnv: 'PI_TEST_KEY', baseURL: server.url } },
+    })
+    await ctx.plugin(RequestImageStore)
+    const route = { provider: 'deepseek', model: 'deepseek-v4-pro' }
+    await assemble(ctx, {
+      ...route,
+      messages: [createUserMessage({ content: [{ type: 'image', attachment: IMAGE_REF }], source: { kind: 'user' } })],
+    })
+    expect(JSON.stringify(server.requests[0])).toContain('data:image/png;base64,')
+    expect((await ctx.llm.resolveModelInfo(route.provider, route.model)).inputModalities).toEqual(['text'])
+  })
+
+  it('rejects image input without an attachment service before provider I/O', async () => {
     const adapter = adapterOf({ openai: {}, deepseek: {} })
     const drain = async (options: Parameters<PiAiAdapter['stream']>[0]): Promise<void> => {
       for await (const _chunk of adapter.stream(options)) { /* drain */ }
@@ -1119,7 +1137,7 @@ describe('provider profile lifecycle', () => {
       })],
     })).rejects.toMatchObject({
       code: 'UNSUPPORTED_CONTENT',
-      message: 'pi-ai model "deepseek-v4-pro" does not support image input',
+      message: 'pi-ai image input requires the durable attachment service',
     })
     await expect(drain({
       provider: 'openai',

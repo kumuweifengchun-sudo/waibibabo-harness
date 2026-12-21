@@ -203,8 +203,8 @@ describe('request image target', () => {
     const priced = adapter.imageRequestPricing('deepseek-official', 'vision')?.priceImages([{ type: 'image', attachment: imageRef }])
     expect(priced).toHaveLength(1)
     expect(priced?.[0]!.visualTokens).toBeGreaterThan(0)
-    const textOnly = adapter.imageRequestPricing('deepseek-official', 'unlisted')?.priceImages([{ type: 'image', attachment: imageRef }])
-    expect(textOnly?.[0]!.visualTokens).toBe(0)
+    const unlisted = adapter.imageRequestPricing('deepseek-official', 'unlisted')?.priceImages([{ type: 'image', attachment: imageRef }])
+    expect(unlisted).toEqual(priced)
   })
 
   it('prices descriptor text through the serializer\'s access resolution', () => {
@@ -1165,31 +1165,21 @@ describe('DeepSeekAdapter against a mock server', () => {
   })
 
   it.each(['deepseek-v4-flash', 'unlisted-pass-through'])(
-    'rejects image input for text-only model %s before credentials, image reads, or fetch',
+    'forwards image input for %s without a declared image modality',
     async (model) => {
-      const server = await mockServer([])
-      const resolveAuth = vi.fn(() => Promise.resolve({ headers: { 'x-api-key': 'k' } }))
+      const server = await mockServer([{ kind: 'sse', events: textEvents }])
       const attachments = attachmentStoreOf(ref => Promise.resolve(requestImage(ref)))
-      const resolveAttachments = vi.fn(() => attachments.store)
-      const adapter = new DeepSeekAdapter({
-        options: () => resolveAdapterOptions({ baseURL: server.url }),
-        resolveAuth,
-        resolveUserId: () => TEST_USER_ID,
-        resolveAttachments,
-        prepareExtensions: noExtensions,
-      })
-
-      await expect(drain(adapter.stream({
+      const adapter = adapterOf({ baseURL: server.url, models: [{ id: 'deepseek-v4-flash' }] }, attachments.store)
+      await drain(adapter.stream({
         provider: 'deepseek-official',
         model,
-        messages: [createUserMessage({
-          content: [{ type: 'image', attachment: imageRef }],
-          source: { kind: 'model', provider: 'deepseek-official', model: 'deepseek-v4-flash' },
-        })],
-      }))).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
-      expect(resolveAuth).not.toHaveBeenCalled()
-      expect(attachments.readImageRequest).not.toHaveBeenCalled()
-      expect(server.requests).toHaveLength(0)
+        messages: [createUserMessage({ content: [{ type: 'image', attachment: imageRef }], source: { kind: 'user' } })],
+      }))
+      expect(attachments.readImageRequest).toHaveBeenCalledOnce()
+      expect(server.requests[0]).toMatchObject({
+        model,
+        messages: [{ role: 'user', content: [{ type: 'text' }, { type: 'image', source: { type: 'file', file_id: 'file-api-1' } }] }],
+      })
     },
   )
 

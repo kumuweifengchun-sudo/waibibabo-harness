@@ -946,7 +946,15 @@ describe('mapStopReason / mapUsage', () => {
     ['a 502 quoting a non-retryable 400', '502 {"error":{"message":"upstream status 400"}}', 'SERVER'],
     ['a 400 quoting a retryable 429', '400 {"error":{"message":"upstream returned 429 Too Many Requests"}}', 'INVALID_REQUEST'],
     ['a 404 quoting a 403', '404 {"error":{"message":"upstream status 403"}}', 'PI_AI_ERROR'],
+    ['a gateway 500 quoting an upstream antigravity 403', '500 {"error":{"message":"upstream 403 This group only allows official Antigravity clients"}}', 'SERVER'],
     ['a leading 401', '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}', 'AUTH'],
+    ['a generic 403 forbidden', '403 {"error":{"message":"Forbidden"}}', 'AUTH'],
+    ['an antigravity official-client-only 403 on Google native protocol', 'got status: 403 Forbidden. {"error":{"code":403,"message":"This group only allows official Antigravity clients","status":"PERMISSION_DENIED"}}', 'CLIENT_RESTRICTED'],
+    ['an antigravity official-client-only 403 on Anthropic messages', '403 {"type":"error","error":{"type":"permission_error","message":"This group only allows official Antigravity clients"}}', 'CLIENT_RESTRICTED'],
+    ['an antigravity official-client-only 403 on OpenAI routes', '403 {"error":{"type":"permission_error","code":"antigravity_client_only","message":"This group only allows official Antigravity clients"}}', 'CLIENT_RESTRICTED'],
+    ['an antigravity official-client-only 403 on Responses wrapper', 'sub2api-u1-g2 API error (403): This group only allows official Antigravity clients', 'CLIENT_RESTRICTED'],
+    ['a Claude Code client-only 403', '403 {"error":{"type":"permission_error","message":"This group is restricted to Claude Code clients (/v1/messages only)"}}', 'CLIENT_RESTRICTED'],
+    ['a Codex official-client-only 403', '403 {"error":{"type":"permission_error","message":"This account only allows Codex official clients"}}', 'CLIENT_RESTRICTED'],
     ['a leading 429', '429 Too Many Requests: slow down', 'RATE_LIMIT'],
   ] as const)('classifies %s by its leading response status', (_label, errorMessage, code) => {
     expect(mapStopReason(assistant({ stopReason: 'error', errorMessage })))

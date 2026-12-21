@@ -438,19 +438,6 @@ export class SessionCommandController {
     const admit = async (): Promise<SessionPromptValue> => {
       try {
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
-        if (hasImage) {
-          const current = agent.model.current()
-          if (current !== undefined) {
-            const model = await this.ctx.llm.resolveModelInfo(current.provider, current.model)
-            if (model.inputModalities !== undefined && !model.inputModalities.includes('image')) {
-              throw new RemoteError(
-                'session/attachment-invalid',
-                `Model "${current.model}" does not support image input.`,
-                { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' },
-              )
-            }
-          }
-        }
         const content = await this.ctx.attachments.admitPromptContent(admission.content)
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })

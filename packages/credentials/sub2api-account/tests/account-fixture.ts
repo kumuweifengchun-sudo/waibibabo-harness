@@ -36,7 +36,7 @@ export async function accountFixture(options: {
   catalogRefreshIntervalMs?: number
   legacyModelsOnly?: boolean
   modelMetadata?: Readonly<Record<string, { context_window?: number; max_output_tokens?: number; supported_endpoints?: string[] }>>
-  groups?: Array<{ id: number; name: string; platform: string; allow_image_generation?: boolean }>
+  groups?: Array<{ id: number; name: string; platform: string; allow_image_generation?: boolean; antigravity_only?: boolean }>
   platform?: string
   feature?: (request: IncomingMessage, response: ServerResponse, body: Buffer) => boolean | Promise<boolean> } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'waibibabo-account-'))

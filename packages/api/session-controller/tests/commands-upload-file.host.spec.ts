@@ -277,14 +277,17 @@ describe('Session file uploads', () => {
     expect(saveImages).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses an uploaded image for a model without image input', async () => {
+  it('delivers an uploaded image without consulting model modalities', async () => {
     const { controller, uploads, followup, saveImages, resolveModelInfo } = await uploadHarness()
     saveImages.mockResolvedValueOnce([STAGED_IMAGE])
     const receipt = await uploads.uploadImageStream({ sessionId: SESSION, data: chunks([1]), mediaType: 'image/png' })
     resolveModelInfo.mockResolvedValue({ provider: 'fixture', id: 'fixture-model', name: 'Fixture', inputModalities: ['text'] })
     await expect(controller.prompt(promptRequest([{ type: 'file', receiptId: receipt.receiptId }]), USER_SOURCE))
-      .rejects.toMatchObject({ code: 'session/attachment-invalid', details: { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' } })
-    expect(followup).not.toHaveBeenCalled()
+      .resolves.toEqual({ accepted: true })
+    expect(resolveModelInfo).not.toHaveBeenCalled()
+    expect(followup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      content: [{ type: 'image', attachment: STAGED_IMAGE }],
+    }))
   })
 
   it('refuses image receipts whose uploads together exceed the message image-byte limit', async () => {

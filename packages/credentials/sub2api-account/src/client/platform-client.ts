@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { FileActions } from '@deepseek-ai/dsh-client-ui-file-actions/client'
 import type {} from '@deepseek-ai/dsh-sub2api-account/remote'
-import type { InvoiceRequestKey, PaymentOrder, PlatformResult, RechargeBatch, RechargeBatchAction } from '../platform-types.ts'
+import type { InvoiceRequestKey, PaymentOrder, PaymentOrderId, PlatformResult, RechargeBatch, RechargeBatchAction } from '../platform-types.ts'
 import type { AccountInjected } from './AccountSection.tsx'
 import { initialPlatformState, newInvoiceDraft, type PlatformChannel, type PlatformInjected, type PlatformState } from './platform-state.ts'
 import { readImageReference } from './image-reference.ts'
@@ -20,7 +20,7 @@ async function queryMedia<T>(request: Promise<Outcome<T>>): Promise<PlatformResu
 
 /** Generated operations needed by the native pages; account login remains owned by its original controller. */
 export type PlatformRemote = Pick<Context['remote']['sub2apiAccount'], 'getGateways' | 'setGateway' | 'generateImages' | 'getImageModels'
-  | 'getCheckout' | 'getSubscriptions' | 'getOrders' | 'createOrder' | 'getOrder' | 'cancelOrder'
+  | 'getCheckout' | 'getSubscriptions' | 'getOrders' | 'createOrder' | 'getOrder' | 'verifyBusinessPayment' | 'getBusinessQrImage' | 'cancelOrder'
   | 'quoteRechargeBatch' | 'getRechargeBatches' | 'updateRechargeBatch'
   | 'getInvoices' | 'getInvoice' | 'quoteInvoice' | 'saveInvoice' | 'getInvoiceFile'>
 
@@ -244,22 +244,60 @@ export function createPlatformClient(remote: PlatformRemote, account: AccountInj
     },
     createPayment: async (input) => {
       if (state.orderUncertain) return false
+      let businessImageOrder: PaymentOrderId | null = null
       const succeeded = await run('billing', () => remote.createOrder(input), (payment) => {
-        publish({ payment, paymentState: null, paymentDialog: 'current' })
+        publish({ payment, paymentState: null, paymentDialog: 'current', businessNotFound: false })
+        if (payment.businessQrImage) businessImageOrder = payment.id
       }, true)
+      if (businessImageOrder !== null) void injected.loadBusinessQrImage(businessImageOrder)
       if (!succeeded && state.errors.billing === 'uncertain') publish({ orderUncertain: true })
       return succeeded
     },
     openPayment: (order) => {
       if (state.loading.billing || (!order && !state.payment)) return
       publish({ paymentDialog: order && order.id !== state.payment?.id ? order : 'current',
+        businessNotFound: false,
         errors: { ...state.errors, billing: null } })
     },
-    closePayment: () => { publish({ paymentDialog: null }) },
+    closePayment: () => { publish({ paymentDialog: null, businessNotFound: false }) },
     refreshPayment: async (id) => { await updatePayment(() => remote.getOrder(id, !state.pendingCancellationChecks.includes(id)), false) },
     checkAlipayPayment: async (id, batch) => {
       if (await updatePayment(() => remote.getOrder(id, true, true), false) && batch !== undefined) {
         await updateBatch({ kind: 'refresh', id: batch })
+      }
+    },
+    verifyBusinessPayment: async (id, suffix) => {
+      publish({ businessNotFound: false })
+      const version = revision
+      let reloadBilling = false
+      const settled = await run('billing', () => remote.verifyBusinessPayment(id, suffix), async (order) => {
+        applyOrder(order)
+        publish({ businessNotFound: order.status === 'PENDING' })
+        if (order.status === 'COMPLETED') {
+          reloadBilling = true
+          await account.refresh()
+        }
+      }, false)
+      if (settled && reloadBilling && version === revision) await injected.loadBilling()
+    },
+    loadBusinessQrImage: async (id) => {
+      if (disposed || state.businessQrImages[id]?.status === 'loading') return
+      const owner = account.hooks.account.getSnapshot().view?.profile?.id
+      if (owner === undefined) return
+      const version = revision
+      const current = () => !disposed && version === revision
+        && account.hooks.account.getSnapshot().view?.profile?.id === owner
+      publish({ businessQrImages: { ...state.businessQrImages, [id]: { status: 'loading' } } })
+      try {
+        const response = await remote.getBusinessQrImage(id)
+        if (!current()) return
+        if (response.ok && response.value.ok) {
+          publish({ businessQrImages: { ...state.businessQrImages, [id]: { status: 'loaded', src: response.value.data } } })
+        } else {
+          publish({ businessQrImages: { ...state.businessQrImages, [id]: { status: 'failed' } } })
+        }
+      } catch {
+        if (current()) publish({ businessQrImages: { ...state.businessQrImages, [id]: { status: 'failed' } } })
       }
     },
     cancelPayment: async (id) => {

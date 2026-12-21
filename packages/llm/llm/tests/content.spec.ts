@@ -11,7 +11,6 @@ import {
   fileHandleText,
   projectFilesToText,
   offloadedImageText,
-  projectImagesForTextModel,
   projectOffloadedImages,
   projectToolUpdates,
   requiredImageOffload,
@@ -68,9 +67,6 @@ describe('projectOffloadedImages', () => {
     const input: RequestUserInput = { role: 'user', content: [image(3, true)] }
     expect(projectOffloadedImages([input], () => OMITTED)).toEqual([
       { role: 'user', content: [{ type: 'text', text: OMITTED }] },
-    ])
-    expect(projectImagesForTextModel([input])).toEqual([
-      { role: 'user', content: [{ type: 'text', text: '[image omitted because this model accepts text only; attachment sha256:aaaaaaaa]' }] },
     ])
     expect(input.content).toEqual([image(3, true)])
   })
@@ -264,54 +260,6 @@ describe('model-facing image access', () => {
     }
     expect(() => offloadedImageText(ref, { readonlyPath: '/tmp/object' }))
       .toThrow('unreachable variant in image extension: "image/tiff"')
-  })
-})
-
-describe('projectImagesForTextModel', () => {
-  it('returns image-free history unchanged', () => {
-    const messages = [createUserMessage({ content: [{ type: 'text', text: 'plain' }], source })]
-    expect(projectImagesForTextModel(messages)).toBe(messages)
-    const results = [createToolResultMessage({
-      callId: brandString<ToolCallId>('plain-result'),
-      content: messages[0]!.content,
-      isError: false,
-    })]
-    expect(projectImagesForTextModel(results)).toBe(results)
-  })
-
-  it('replaces direct images while retaining unaffected messages', () => {
-    const plain = createUserMessage({ content: [{ type: 'text', text: 'plain' }], source })
-    const unchangedTool = createToolResultMessage({
-      callId: brandString<ToolCallId>('text-only'),
-      content: [{ type: 'text', text: 'unchanged' }],
-      isError: false,
-    })
-    const visual = createUserMessage({
-      content: [{ type: 'text', text: 'lead' }, image(3)],
-      source,
-    })
-    const visualTool = createToolResultMessage({
-      callId: brandString<ToolCallId>('nested-image'),
-      content: [
-        { type: 'text', text: 'before' },
-        image(3),
-        { type: 'text', text: 'after' },
-      ],
-      isError: false,
-    })
-
-    const projected = projectImagesForTextModel([plain, visual, unchangedTool, visualTool])
-    expect(projected[0]).toBe(plain)
-    expect(projected[1]?.content).toEqual([
-      { type: 'text', text: 'lead' },
-      { type: 'text', text: '[image omitted because this model accepts text only; attachment sha256:aaaaaaaa]' },
-    ])
-    expect(projected[2]).toBe(unchangedTool)
-    expect(projected[3]?.content).toEqual([
-      { type: 'text', text: 'before' },
-      { type: 'text', text: '[image omitted because this model accepts text only; attachment sha256:aaaaaaaa]' },
-      { type: 'text', text: 'after' },
-    ])
   })
 })
 

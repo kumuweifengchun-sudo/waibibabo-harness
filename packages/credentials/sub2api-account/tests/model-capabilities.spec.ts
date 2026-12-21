@@ -112,4 +112,49 @@ describe('platform reasoning capabilities', () => {
     expect(messagesRequests[1]?.body).toMatchObject({ model: 'claude-opus-4-5-20251101', thinking: { type: 'enabled' } })
     expect(messagesRequests[1]?.body.thinking).toHaveProperty('budget_tokens')
   })
+
+  it('supports gpt-6.3-astra efforts from Codex manifests and retains fallback capabilities when manifest lacks it', async () => {
+    const manifestFixture = await accountFixture({ protocol: 'auto', models: ['gpt-6.3-astra'], feature: (req, res) => {
+      if (req.url === '/api/v1/desktop/groups/3/models?client_version=0.177.3' || req.url === '/v1/models?client_version=0.177.3') {
+        res.setHeader('content-type', 'application/json')
+        res.end(JSON.stringify({ models: [{
+          slug: 'gpt-6.3-astra',
+          input_modalities: ['text', 'image', 'audio'],
+          default_reasoning_level: 'low',
+          supported_reasoning_levels: [
+            { effort: 'low' }, { effort: 'medium' }, { effort: 'high' }, { effort: 'xhigh' },
+            { effort: 'max' }, { effort: 'ultra' }, { effort: 'persistent' },
+          ],
+        }] }))
+        return true
+      }
+      return false
+    } })
+    await manifestFixture.account.signInWithPassword('user@example.com', 'password')
+    const manifestInfo = await manifestFixture.context.llm.resolveModelInfo('sub2api-u7-g3', 'gpt-6.3-astra')
+    expect(manifestInfo.inputModalities).toEqual(['text', 'image'])
+    expect(manifestInfo.reasoning?.efforts.map(effort => effort.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    expect(manifestInfo.reasoning?.defaultEffort).toBe('low')
+    const maxPrepared = await manifestFixture.context.llm.prepareCall({
+      provider: 'sub2api-u7-g3', model: 'gpt-6.3-astra', reasoningEffort: ReasoningEffortId('max'),
+    })
+    for await (const _chunk of maxPrepared.stream({ ...maxPrepared.config, messages: [createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text: 'Hello.' }],
+    })] })) { /* Drain the finite fixture response. */ }
+    expect(manifestFixture.requests.find(request => request.path === '/v1/responses')?.body).toMatchObject({
+      model: 'gpt-6.3-astra', reasoning: { effort: 'max' },
+    })
+    await expect(manifestFixture.context.llm.prepareCall({
+      provider: 'sub2api-u7-g3', model: 'gpt-6.3-astra', reasoningEffort: ReasoningEffortId('off'),
+    })).rejects.toMatchObject({ code: 'UNSUPPORTED_REASONING_EFFORT' })
+
+    const fallbackFixture = await accountFixture({ protocol: 'auto', models: ['gpt-6.3-astra', 'gpt-6.3-astra-2026-12-01'] })
+    await fallbackFixture.account.signInWithPassword('user@example.com', 'password')
+    for (const model of ['gpt-6.3-astra', 'gpt-6.3-astra-2026-12-01']) {
+      const info = await fallbackFixture.context.llm.resolveModelInfo('sub2api-u7-g3', model)
+      expect(info.inputModalities).toEqual(['text', 'image'])
+      expect(info.reasoning?.efforts.map(effort => effort.id)).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+      expect(info.reasoning?.defaultEffort).toBe('low')
+    }
+  })
 })

@@ -13,6 +13,8 @@ import type { MediaProgress, MediaSubmission, MediaTask, MediaTaskKey, PlatformR
 export type PlatformChannel = 'gateways' | 'images' | 'imageModels' | 'imageUploads' | 'billing' | 'invoices' | 'mediaTasks' | 'video'
 /** Per-image save feedback; native completion supplies the actual destination. */
 export interface ImageSaveState { readonly status: 'saving' | 'saved' | 'requested' | 'cancelled' | 'failed'; readonly path?: string }
+/** Original uploaded merchant QR image fetch state for one payment order. */
+export interface BusinessQrImageState { readonly status: 'loading' | 'loaded' | 'failed'; readonly src?: string }
 /** The image form may be empty until the user chooses an authorized group. */
 export type ImageDraft = Omit<ImageRequest, 'groupId'> & { readonly groupId: Sub2apiGroupId | null }
 /** Shared memory survives settings-page switches and is erased on account change. */
@@ -37,6 +39,8 @@ export interface PlatformState {
   readonly paymentDialog: 'current' | PaymentOrder | null
   /** Cancellation attempts that require an authoritative read before further payment actions. */
   readonly pendingCancellationChecks: readonly PaymentOrderId[]
+  readonly businessQrImages: Readonly<Record<string, BusinessQrImageState>>
+  readonly businessNotFound: boolean
   readonly orderUncertain: boolean
   readonly rechargeOffer: RechargeOffer | null
   readonly rechargeBatches: readonly RechargeBatch[]
@@ -69,7 +73,7 @@ export function initialPlatformState(): PlatformState {
   imageDraft: { groupId: null, model: '', prompt: '', count: 1, size: '', references: [] }, imageResult: null,
   imageModels: [], imageModelsGroup: null, imageSaves: {}, mediaTasks: [], unsavedTasks: [],
   checkout: null, subscriptions: [], orders: null, orderQuery: { page: 1, pageSize: 20, status: '' }, payment: null,
-  paymentState: null, paymentDialog: null, pendingCancellationChecks: [], orderUncertain: false,
+  paymentState: null, paymentDialog: null, pendingCancellationChecks: [], businessQrImages: {}, businessNotFound: false, orderUncertain: false,
   rechargeOffer: null, rechargeBatches: [], rechargeBatch: null,
   invoices: null, invoiceQuery: { page: 1, pageSize: 20, status: '' },
   invoiceOpen: false, invoice: null, invoiceDraft: newInvoiceDraft(), quote: null, invoiceSaved: false, invoiceUncertain: false }
@@ -111,6 +115,8 @@ export interface PlatformInjected {
   closePayment: () => void
   refreshPayment: (id: PaymentOrderId) => Promise<void>
   checkAlipayPayment: (id: PaymentOrderId, batch?: RechargeBatchId) => Promise<void>
+  verifyBusinessPayment: (id: PaymentOrderId, suffix: string) => Promise<void>
+  loadBusinessQrImage: (id: PaymentOrderId) => Promise<void>
   cancelPayment: (id: PaymentOrderId) => Promise<void>
   quoteRecharge: (amountCents: number, channel: PaymentChannelId) => Promise<void>
   loadRechargeBatches: (before?: RechargeBatchId) => Promise<void>

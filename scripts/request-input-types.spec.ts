@@ -10,7 +10,7 @@ const probe = `
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { SessionTitleLlmRequestEventData } from '@deepseek-ai/dsh-session-title-llm'
-import { createUserMessage, projectFilesToText, projectImagesForTextModel, projectOffloadedImages } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, projectFilesToText, projectOffloadedImages } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, Message, MessageId, MessageSource, RequestMessage, RequestUserInput } from '@deepseek-ai/dsh-llm'
 
 declare const session: Session
@@ -22,9 +22,8 @@ declare const title: SessionTitleLlmRequestEventData
 const input: RequestUserInput = { role: 'user', content: [{ type: 'text', text: 'request' }] }
 const request: GenerateOptions = { provider: 'test', model: 'test', messages: [durable, input] }
 const files: readonly RequestMessage[] = projectFilesToText([input], () => undefined)
-const images: readonly RequestMessage[] = projectImagesForTextModel([input])
 const offloaded: readonly RequestMessage[] = projectOffloadedImages([input], () => 'offloaded')
-const durableProjection: readonly Message[] = projectImagesForTextModel([durable])
+const durableProjection: readonly Message[] = projectOffloadedImages([durable], () => 'offloaded')
 const existing: RequestMessage = durable
 type IsAny<T> = 0 extends (1 & T) ? true : false
 const requestIsAny: IsAny<RequestMessage> = false
@@ -59,15 +58,15 @@ const titleMessages: SessionTitleLlmRequestEventData['messages'] = [input]
 // @ts-expect-error -- the title event cannot write a request-only input.
 session.append('session/title-llm-request', { ...title, messages: [input] })
 // @ts-expect-error -- image projections retain request-only inputs and cannot manufacture identity.
-const projectedDurable: Message = images[0]!
+const projectedDurable: Message = offloaded[0]!
 // @ts-expect-error -- adding an id to a request input does not create a durable message.
 session.append('user/message', { ...input, id }, { surfaceOp: 'append' })
 // @ts-expect-error -- adding a source to a request input does not create a durable message.
 session.append('user/message', { ...input, source }, { surfaceOp: 'append' })
 const narrowed = [{ role: 'user', content: [{ type: 'text', text: 'fixed' }] }] as const
 // @ts-expect-error -- projections may replace content and cannot preserve narrower content types.
-const narrowedProjection: typeof narrowed = projectImagesForTextModel(narrowed)
-void [request, files, images, offloaded, durableProjection, existing]
+const narrowedProjection: typeof narrowed = projectOffloadedImages(narrowed, () => 'offloaded')
+void [request, files, offloaded, durableProjection, existing]
 `
 
 it('accepts mixed requests and rejects lightweight inputs at durable message writes', { timeout: 60_000 }, () => {

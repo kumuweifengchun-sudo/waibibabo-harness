@@ -1,8 +1,12 @@
 /** Native balance and subscription checkout with owned payment history. */
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
-import { Button, HoverCard, IconInfoOutlineRegular, Input, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import {
+  Button, HoverCard, IconCheckOutlineRegular, IconCopyOutlineRegular, IconInfoOutlineRegular, Input, MarkdownText, Modal,
+  useClipboardCopy,
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { CheckoutView, OrderRequest, PaymentLaunch, PaymentMethod, PaymentOrder, SubscriptionPlanId } from '../platform-types.ts'
 import type { AccountFailure } from '../types.ts'
+import type { BusinessQrImageState } from './platform-state.ts'
 import type { AccountKey } from './locales.ts'
 import { PlatformLogin, PlatformNotice, PlatformPagination, PlatformPanel, type PlatformProps } from './PlatformCommon.tsx'
 import css from './Platform.module.css'
@@ -53,22 +57,60 @@ function BillingHelp({ label, closeLabel, children }: { label: string; closeLabe
   </>
 }
 
-function OrderPaymentDialog({ order, launch, awaitingCheck, busy, error, t, onClose, onCheck, onLedger, onCancel }: Pick<PlatformProps, 't'> & {
+function AlipayMemoCodeCard({ code, t }: { code: string; t: PlatformProps['t'] }) {
+  const { copied, onCopy } = useClipboardCopy(code)
+  const first = code.length === 6 ? code.slice(0, 3) : code
+  const second = code.length === 6 ? code.slice(3) : ''
+  return <button type="button" className={css.memoCodeCard} data-testid="alipay-memo-code" onClick={onCopy}>
+    <span className={css.memoCodeHeader}>
+      <span className={css.memoCodeTitleGroup}>
+        <span className={css.memoCodeBadge}>{t('billingHarmonyMemoBadge')}</span>
+        <span className={css.memoCodeTitle}>{t('billingHarmonyMemoTitle')}</span>
+      </span>
+      <span className={css.memoCodeCopy}>
+        {copied ? <IconCheckOutlineRegular size={14} aria-hidden /> : <IconCopyOutlineRegular size={14} aria-hidden />}
+        <span>{t(copied ? 'markdownCopied' : 'billingTapToCopy')}</span>
+      </span>
+    </span>
+    <span className={css.memoCodeValue}>
+      <span>{first}</span>
+      {second && <span>{second}</span>}
+    </span>
+    <span className={css.memoCodeHint}>{t('billingHarmonyMemoHint')}</span>
+  </button>
+}
+
+function OrderPaymentDialog({ order, launch, awaitingCheck, busy, error, businessQrImage, businessNotFound, t,
+  onClose, onCheck, onLedger, onVerifyBusiness, onLoadBusinessQrImage, onCancel }: Pick<PlatformProps, 't'> & {
   order: PaymentOrder | PaymentLaunch
   launch: PaymentLaunch | null
   awaitingCheck: boolean
   busy: boolean
   error: AccountFailure | null
+  businessQrImage?: BusinessQrImageState | undefined
+  businessNotFound: boolean
   onClose: () => void
   onCheck: () => void
   onLedger?: () => void
+  onVerifyBusiness?: (suffix: string) => void
+  onLoadBusinessQrImage?: () => void
   onCancel: () => void
 }) {
   const [now, setNow] = useState(Date.now)
+  const [suffix, setSuffix] = useState('')
+  const suffixId = useId()
   const status = 'status' in order ? order.status : 'PENDING'
   const pending = status === 'PENDING' && !awaitingCheck
   const deadline = Date.parse(order.expiresAt)
   const payable = launch !== null && pending && deadline > now
+  const memoCode = order.alipayMemoCode ?? launch?.alipayMemoCode
+  const showMemoCard = memoCode !== undefined && pending && deadline > now
+  const businessAttemptsLeft = ('businessAttemptsLeft' in order ? order.businessAttemptsLeft : undefined) ?? launch?.businessAttemptsLeft
+  const isBusiness = businessAttemptsLeft !== undefined || launch?.businessQrImage === true || order.method === 'alipay_business'
+  const showBusinessQr = payable && launch.businessQrImage === true
+  useEffect(() => {
+    if (showBusinessQr && businessQrImage === undefined && onLoadBusinessQrImage) onLoadBusinessQrImage()
+  }, [businessQrImage, onLoadBusinessQrImage, showBusinessQr])
   useEffect(() => {
     if (!payable) return
     const timer = setTimeout(() => { setNow(Date.now()) }, Math.min(2_147_483_647, Math.max(0, deadline - Date.now())))
@@ -87,10 +129,39 @@ function OrderPaymentDialog({ order, launch, awaitingCheck, busy, error, t, onCl
         <dt>{t('billingStatus')}</dt><dd role="status">{awaitingCheck ? t('billingAwaitingCheck') : statusLabel(status, t)}</dd>
         <dt>{t('billingExpires')}</dt><dd>{date(order.expiresAt)}</dd>
         {'number' in order && order.number && <><dt>{t('billingOrderNumber')}</dt><dd>{order.number}</dd></>}
+        {memoCode !== undefined && !showMemoCard && <><dt>{t('billingMemoCode')}</dt><dd>{memoCode}</dd></>}
       </dl>
-      {payable && launch.qrCode && <img className={css.qrcode} src={launch.qrCode} alt={t('billingScan')} />}
+      {showMemoCard && <AlipayMemoCodeCard code={memoCode} t={t} />}
+      {showBusinessQr && (businessQrImage?.status === 'loaded' && businessQrImage.src
+        ? <img className={css.businessQrImage} src={businessQrImage.src} alt={t('billingScan')} />
+        : businessQrImage?.status === 'failed'
+          ? <div className={css.businessQrFallback}>
+            <p className={css.error} role="alert">{t('billingBusinessImageFailed')}</p>
+            {onLoadBusinessQrImage && <Button variant="outline" size="sm" onClick={onLoadBusinessQrImage}>{t('billingBusinessImageRetry')}</Button>}
+          </div>
+          : <PlatformNotice t={t} loading error={null} />)}
+      {payable && !showBusinessQr && launch.qrCode && <img className={css.qrcode} src={launch.qrCode} alt={t('billingScan')} />}
       {payable && launch.paymentUrl && <a className={css.paymentLink} href={launch.paymentUrl} target="_blank" rel="noopener noreferrer">{t('billingOpenPayment')}</a>}
-      {payable && !launch.qrCode && !launch.paymentUrl && <p className={css.error} role="alert">{t('billingPaymentMissing')}</p>}
+      {payable && !showBusinessQr && !launch.qrCode && !launch.paymentUrl && <p className={css.error} role="alert">{t('billingPaymentMissing')}</p>}
+      {isBusiness && pending && deadline > now && onVerifyBusiness && <form className={css.businessVerify} onSubmit={(event) => {
+        event.preventDefault()
+        if (!busy && suffix.length === 6 && businessAttemptsLeft !== 0) onVerifyBusiness(suffix)
+      }}>
+        <p className={css.muted}>{t('billingBusinessHint')}</p>
+        <div className={css.purchaseRow}>
+          <label htmlFor={suffixId}>{t('billingBusinessSuffixLabel')}
+            <Input id={suffixId} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} placeholder={t('billingBusinessSuffixPlaceholder')}
+              value={suffix} onChange={(event) => { setSuffix(event.target.value.replace(/\D+/gu, '').slice(0, 6)) }}
+              disabled={busy || businessAttemptsLeft === 0} required />
+          </label>
+          <Button type="submit" variant="primary" disabled={busy || suffix.length !== 6 || businessAttemptsLeft === 0}>
+            {t(busy ? 'billingBusinessChecking' : 'billingBusinessVerify')}
+          </Button>
+        </div>
+        {businessAttemptsLeft !== undefined && <p className={css.muted}>{t('billingBusinessAttemptsLeft', { count: String(businessAttemptsLeft) })}</p>}
+        {businessNotFound && <p className={css.error} role="status">{t('billingBusinessNotFound')}</p>}
+      </form>}
+      {isBusiness && status === 'CANCELLED' && businessAttemptsLeft === 0 && <p className={css.error} role="alert">{t('businessExhausted')}</p>}
       {launch && pending && deadline <= now && <p className={css.muted}>{t('billingPaymentExpired')}</p>}
       {status === 'PAID_EXPIRED' && <p role="status">{t('billingPaidExpiredDetail')}</p>}
       <PlatformNotice t={t} loading={false} error={error} />
@@ -140,8 +211,11 @@ function BillingContent(props: PlatformProps) {
   const launch = state.paymentDialog === 'current' ? state.payment : null
   const order = state.paymentDialog === 'current' ? state.paymentState ?? launch : state.paymentDialog
   const orderMethod = order?.method
+  const isBusinessOrder = order !== null
+    && (('businessAttemptsLeft' in order && order.businessAttemptsLeft !== undefined)
+      || launch?.businessAttemptsLeft !== undefined || orderMethod === 'alipay_business')
   const batchSupported = checkout?.desktopPaymentExtensions === true
-  const canCheckLedger = batchSupported && order !== null && (orderMethod === 'alipay' || orderMethod === 'alipay_direct')
+  const canCheckLedger = batchSupported && !isBusinessOrder && order !== null && (orderMethod === 'alipay' || orderMethod === 'alipay_direct')
     && (!('status' in order) || ['PENDING', 'EXPIRED', 'CANCELLED'].includes(order.status))
   useEffect(() => { if (batchSupported) void loadRechargeBatches() }, [batchSupported, loadRechargeBatches])
   const feedback = (form: 'balance' | SubscriptionPlanId) => noticeTarget === form && state.paymentDialog === null && <>
@@ -242,9 +316,12 @@ function BillingContent(props: PlatformProps) {
     {batchSupported && <RechargeBatches {...props} />}
     {order && <OrderPaymentDialog key={order.id} order={order} launch={launch} t={t}
       awaitingCheck={state.pendingCancellationChecks.includes(order.id)} busy={busy}
+      businessQrImage={state.businessQrImages[order.id]} businessNotFound={state.businessNotFound}
       error={noticeTarget === 'dialog' ? state.errors.billing : null} onClose={props.closePayment}
       onCheck={() => { setNoticeTarget('dialog'); void props.refreshPayment(order.id) }}
       {...canCheckLedger ? { onLedger: () => { setNoticeTarget('dialog'); void props.checkAlipayPayment(order.id) } } : {}}
+      onVerifyBusiness={(suffix) => { setNoticeTarget('dialog'); void props.verifyBusinessPayment(order.id, suffix) }}
+      onLoadBusinessQrImage={() => { void props.loadBusinessQrImage(order.id) }}
       onCancel={() => { setNoticeTarget('dialog'); void props.cancelPayment(order.id) }} />}
   </section>
 }
@@ -318,6 +395,7 @@ function RechargeBatches(props: PlatformProps) {
           const record = batch?.payments.find(item => item.part === index + 1)
           return <li key={index}>{currency(part.payCents)}{record && ` · ${statusLabel(record.status, t)}`}</li>
         })}</ol>
+        {showPayment && payment.alipayMemoCode !== undefined && <AlipayMemoCodeCard code={payment.alipayMemoCode} t={t} />}
         {showPayment && payment.qrCode && <img className={css.qrcode} src={payment.qrCode} alt={t('billingScan')} />}
         {showPayment && payment.paymentUrl && <a className={css.paymentLink} href={payment.paymentUrl} target="_blank" rel="noopener noreferrer">{t('billingOpenPayment')}</a>}
         {batch?.codeUncertain && <p role="status">{t('rechargeCodeUncertain')}</p>}

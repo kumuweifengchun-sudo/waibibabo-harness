@@ -113,6 +113,16 @@ it.each([
   [400, { error: 'invalid_client' }, 'authorization'],
   [409, { reason: 'ALIPAY_LEDGER_AMBIGUOUS' }, 'ledger-unavailable'],
   [400, { reason: 'EMAIL_BLOCKED' }, 'email-domain'],
+  [403, { error: { code: 403, message: 'This group only allows official Antigravity clients', status: 'PERMISSION_DENIED' } }, 'client-restricted'],
+  [403, { error: { type: 'permission_error', code: 'antigravity_client_only', message: 'This group only allows official Antigravity clients' } }, 'client-restricted'],
+  [400, { reason: 'BUSINESS_SUFFIX_INVALID' }, 'business-suffix'],
+  [400, { reason: 'BUSINESS_ATTEMPTS_EXHAUSTED' }, 'business-exhausted'],
+  [409, { reason: 'BUSINESS_ORDER_INACTIVE' }, 'business-inactive'],
+  [409, { reason: 'BUSINESS_AMBIGUOUS' }, 'business-ambiguous'],
+  [502, { reason: 'BUSINESS_LOOKUP_FAILED' }, 'business-lookup'],
+  [400, { reason: 'CHECK_IN_AUTOMATIC' }, 'check-in-automatic'],
+  [403, { reason: 'CHECK_IN_DISABLED' }, 'unavailable'],
+  [403, { message: 'Invoicing is disabled' }, 'invoice-disabled'],
 ] as const)('maps HTTP %s (%j) to %s instead of network uncertainty', async (status, payload, expected) => {
   const issuer = await endpoint((_request, response) => { json(response, payload, status) })
   const client = new PlatformClient(issuer.origin, 1000, new AbortController().signal)

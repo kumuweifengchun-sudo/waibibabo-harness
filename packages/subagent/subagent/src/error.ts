@@ -35,8 +35,6 @@ export type SubagentErrorCode =
   | 'MODEL_UNAVAILABLE'
   /** The requested LLM provider is not registered with the LLM runtime. */
   | 'LLM_PROVIDER_NOT_FOUND'
-  /** The child's target model cannot accept image input. */
-  | 'MODEL_DOES_NOT_SUPPORT_IMAGES'
   /** Starting the child would exceed the requested delegation depth; thrown as `SubagentDepthError`. */
   | 'DEPTH_EXCEEDED'
   /** A runtime delegation depth is not a non-negative safe integer. */

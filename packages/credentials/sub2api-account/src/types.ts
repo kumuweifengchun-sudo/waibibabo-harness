@@ -30,7 +30,8 @@ export type { GatewayId, PaymentOrderId, PaymentChannelId, SubscriptionPlanId, I
   PaymentMethod, SubscriptionPlan,
   CheckoutView, OrderRequest, PaymentLaunch, PaymentOrder, OrderPage, PlatformPageQuery, SubscriptionView,
   RechargeBatchId, RechargeBatch, RechargeBatchAction, RechargeOffer, RechargeQuote,
-  InvoiceFile, InvoiceView, InvoicePage, InvoiceQuote, EvidenceFile, InvoiceRequest, PlatformFile } from './platform-types.ts'
+  InvoiceFile, InvoiceView, InvoicePage, InvoiceQuote, EvidenceFile, InvoiceRequest, PlatformFile,
+  DailyCheckInRecord, DailyCheckInHistory, DailyCheckInStatus } from './platform-types.ts'
 
 /** Server group identifier represented without number coercion on Remote calls. */
 export type Sub2apiGroupId = Branded<'Sub2apiGroupId'>
@@ -40,6 +41,9 @@ export type Sub2apiUserId = Branded<'Sub2apiUserId'>
 export type AccountFailure = 'network' | 'timeout' | 'server' | 'authorization' | 'credentials' | 'captcha' | 'two-factor' | 'protocol' | 'storage' | 'expired' | 'busy' | 'no-models' | 'revocation' | 'upgrade-required' | 'usage-filter' | 'validation' | 'unavailable' | 'uncertain' | 'conflict' | 'invoice-evidence' | 'gateway-unavailable' | 'account-line-unavailable' | 'insecure-gateway' | 'balance' | 'model-limits' | 'payment-gateway'
   | 'registration-input' | 'registration-code' | 'registration-expired' | 'registration-unknown' | 'email-code' | 'email-rate' | 'email-exists'
   | 'email-domain' | 'payment-limit' | 'payment-return' | 'payment-channel' | 'payment-input' | 'ledger-unavailable' | 'ledger-rate'
+  | 'business-suffix' | 'business-exhausted' | 'business-inactive' | 'business-ambiguous' | 'business-lookup'
+  | 'check-in-automatic' | 'invoice-disabled'
+  | 'client-restricted'
 /** Inference wire protocols implemented by the bundled adapter. */
 export type ModelProtocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai'
 /** A user override or automatic model-specific selection. */
@@ -83,6 +87,8 @@ export interface AccountGroup {
   readonly imageGeneration: boolean
   /** Whether the group permits native MiniMax video tasks. */
   readonly videoGeneration?: boolean
+  /** Whether this Antigravity group only allows official Antigravity clients. */
+  readonly antigravityOnly?: boolean
   /** Number of chat models loaded in this group's catalog, when known. */
   readonly modelCount?: number
 }
@@ -111,6 +117,8 @@ export interface AccountView {
   readonly platformOrigin: string
   readonly connection?: AccountConnectionView
   readonly mediaFeatures?: MediaFeaturesView
+  /** Whether the platform currently allows invoice applications; omitted defaults to enabled. */
+  readonly invoiceEnabled?: boolean
   readonly status: 'signed-out' | 'signing-in' | 'two-factor' | 'signed-in'
   readonly authorizationUrl: string | null
   readonly profile: AccountProfile | null

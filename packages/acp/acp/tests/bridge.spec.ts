@@ -53,14 +53,14 @@ describe('automation-only ACP bridge', () => {
       agentInfo: { name: 'deepseek-harness-acp', version: '0.0.1' },
       agentCapabilities: {
         mcpCapabilities: { http: true },
-        promptCapabilities: { image: false, audio: false, embeddedContext: false },
+        promptCapabilities: { image: true, audio: false, embeddedContext: false },
         sessionCapabilities: { close: {}, list: {}, resume: {} },
       },
       authMethods: [],
     })
   })
 
-  it('advertises image prompts only with an exact capable route and attachment store', async () => {
+  it('advertises image prompts with a resolvable route and attachment store', async () => {
     harness = await makeBridgeHarness({ imageCapable: true })
     const capable = await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
     expect(capable.agentCapabilities?.promptCapabilities?.image).toBe(true)
@@ -721,8 +721,8 @@ describe('automation-only ACP bridge', () => {
     expect(harness.adapter.requests[0]?.reasoningEffort).toBeUndefined()
   })
 
-  it('checks images against the admission route and uses the latest selection when the step starts', async () => {
-    harness = await makeBridgeHarness({ imageCapable: true, script: [textResponse('image accepted')] })
+  it('delivers images during and after a switch to a text-only model', async () => {
+    harness = await makeBridgeHarness({ imageCapable: true, script: [textResponse('image accepted'), textResponse('accepted again')] })
     await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
     const created = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
     const model = created.configOptions?.find(option => option.id === 'model')
@@ -755,7 +755,10 @@ describe('automation-only ACP bridge', () => {
     await expect(harness.client.prompt({
       sessionId: created.sessionId,
       prompt: [{ type: 'image', data: 'Ag==', mimeType: 'image/png' }],
-    })).rejects.toThrow(/does not declare image input/)
+    })).resolves.toEqual({ stopReason: 'end_turn' })
+    for (const request of harness.adapter.requests) {
+      expect(request.messages.at(-1)?.content).toMatchObject([{ type: 'image' }])
+    }
   })
 
   it('applies a mid-turn model change to the following step', async () => {
@@ -1016,7 +1019,7 @@ describe('automation-only ACP bridge', () => {
   })
 
   it('rejects empty and unadvertised image prompts before a turn starts', async () => {
-    harness = await makeBridgeHarness()
+    harness = await makeBridgeHarness({ attachments: false })
     await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
     const { sessionId } = await harness.client.newSession({ cwd: process.cwd(), mcpServers: [] })
 

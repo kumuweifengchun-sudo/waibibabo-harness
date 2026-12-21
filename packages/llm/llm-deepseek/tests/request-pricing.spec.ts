@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { offloadedImageText, requestImageHandleText, textOnlyImageText } from '@deepseek-ai/dsh-llm'
+import { offloadedImageText, requestImageHandleText } from '@deepseek-ai/dsh-llm'
 import type { ImageBlock } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
@@ -34,17 +34,11 @@ function connection(config: Omit<Config, 'models'> = {}): ReturnType<typeof reso
 }
 
 describe('DeepSeek request-image pricing', () => {
-  it('prices an uncatalogued model as its text-only substitution', () => {
-    const image = ref('photo', 1920, 1080)
-    const prices = deepSeekImageRequestPricing(connection(), 'unlisted').priceImages([block(image)])
-    expect(prices).toEqual([{ visualTokens: 0, text: textOnlyImageText(image) }])
-  })
-
-  it('prices a catalogued text-only model as its text-only substitution', () => {
+  it.each(['unlisted', 'text-only'])('prices retained images using default dimensions for %s', (model) => {
     const image = ref('photo', 1920, 1080)
     const options = resolveAdapterOptions({ models: [{ id: 'text-only' }] })
-    const prices = deepSeekImageRequestPricing(options, 'text-only').priceImages([block(image)])
-    expect(prices).toEqual([{ visualTokens: 0, text: textOnlyImageText(image) }])
+    expect(deepSeekImageRequestPricing(options, model).priceImages([block(image)]))
+      .toEqual(deepSeekImageRequestPricing(connection(), 'vision').priceImages([block(image)]))
   })
 
   it('prices a retained image by its projected request dimensions plus its handle text', () => {

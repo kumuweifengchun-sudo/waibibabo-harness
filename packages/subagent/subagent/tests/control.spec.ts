@@ -183,17 +183,6 @@ describe('subagent prompt Remote', () => {
     expect(delivery).not.toHaveBeenCalled()
   })
 
-  it('maps a text-only child model refusal to subagent/attachment-invalid', async () => {
-    const { ctx, subagents } = await bench({ [PARENT]: { status: 'idle' } })
-    promptDelivery(ctx).mockRejectedValue(
-      new SubagentError('Model "text-only" does not support image input.', 'MODEL_DOES_NOT_SUPPORT_IMAGES'),
-    )
-
-    await expect(subagents.prompt(promptRequest(), signal)).rejects.toMatchObject({
-      code: 'subagent/attachment-invalid', details: { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' },
-    })
-  })
-
   it('delivers the content under the caller-minted identity and canonical browser zone', async () => {
     const { ctx, subagents } = await bench({ [PARENT]: { status: 'idle' } })
     const delivery = promptDelivery(ctx).mockResolvedValue('m-1' as MessageId)

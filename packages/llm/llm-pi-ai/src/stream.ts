@@ -38,6 +38,15 @@ export function mapUsage(usage: PiUsage): TokenUsage {
 // only that status; other wordings scan the whole message.
 const LEADING_HTTP_STATUS = /^[45]\d\d\b/
 
+// Gateway or provider policy rejections that specifically deny the calling client
+// (for example, Antigravity official-client-only groups returning HTTP 403).
+const CLIENT_RESTRICTED_PATTERN = new RegExp(
+  String.raw`\b(?:antigravity_client_only|codex_client_not_allowed)\b`
+  + String.raw`|\bthis\s+(?:group|account)\s+(?:only\s+allows\s+(?:official\s+)?(?:antigravity|claude\s+code|codex)(?:\s+official)?\s+clients|is\s+restricted\s+to\s+(?:official\s+)?(?:antigravity|claude\s+code|codex)\s+clients)\b`
+  + String.raw`|\bcodex\s+clients\s+are\s+not\s+allowed\b`,
+  'i',
+)
+
 // XXX(pi-ai upstream): pi-ai flattens the caught error to `error.message`
 // (api/anthropic-messages.js: `errorMessage = error instanceof Error ?
 // error.message : JSON.stringify(error)`), discarding the original Error and its
@@ -47,7 +56,11 @@ const LEADING_HTTP_STATUS = /^[45]\d\d\b/
 // If pi-ai ever forwards the original Error (or a fetch/dispatcher hook that lets
 // us capture the cause ourselves), classify on `code`/`cause` instead of text.
 function classifyPiAiError(message: string): BuiltinLlmFailureCode {
-  const statusSource = LEADING_HTTP_STATUS.exec(message)?.[0] ?? message
+  const leadingStatus = LEADING_HTTP_STATUS.exec(message)?.[0]
+  const statusSource = leadingStatus ?? message
+  if ((leadingStatus === undefined || leadingStatus === '403') && CLIENT_RESTRICTED_PATTERN.test(message)) {
+    return 'CLIENT_RESTRICTED'
+  }
   if (/\b(?:401|403)\b/.test(statusSource)) return 'AUTH'
   if (isQuotaExceededError(message)) return QUOTA_EXCEEDED_CODE
   if (/\b429\b/.test(statusSource) || /rate.?limit/i.test(message)) return 'RATE_LIMIT'

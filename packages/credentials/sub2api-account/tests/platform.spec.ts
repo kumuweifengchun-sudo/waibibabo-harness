@@ -70,7 +70,7 @@ it('keeps account grants on the main origin and switches only approved inference
   expect(await f.account.setGateway(origin as GatewayId, true)).toMatchObject({ ok: true, data: { selected: origin } })
   expect(calls).toEqual([
     { path: '/v1/models', authorization: 'Bearer short-group-3' },
-    { path: '/v1/models?client_version=0.172.0', authorization: 'Bearer short-group-3' },
+    { path: '/v1/models?client_version=0.177.3', authorization: 'Bearer short-group-3' },
   ])
   expect((await f.account.getState()).platformOrigin).toBe(f.origin)
   expect(JSON.stringify(await f.account.getGateways())).not.toContain('desktop-access')
@@ -243,4 +243,174 @@ it('filters non-image platforms, enforces Grok 5-reference cap, skips subpath cu
   keepaliveError = true
   expect(await f.account.generateImages({ groupId: '4' as Sub2apiGroupId, model: 'grok-imagine', prompt: 'bad', count: 1, size: '' }))
     .toEqual({ ok: false, error: 'validation' })
+})
+
+it('preserves 6-digit alipay_memo_code across single orders, order details, and split recharge batches', async () => {
+  const f = await accountFixture({
+    feature: (req, res) => {
+      const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      const send = (data: unknown) => {
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ code: 0, data }))
+      }
+      if (path === '/api/v1/desktop/payment/orders' && req.method === 'POST') {
+        send({
+          order_id: 77, amount: 50, pay_amount: 50, currency: 'CNY', payment_type: 'alipay',
+          out_trade_no: 'ORD-77', alipay_memo_code: ' 482916 ', qr_code: 'https://qr.alipay.com/bax00077',
+          expires_at: '2099-01-01T00:00:00Z',
+        })
+        return true
+      }
+      if (path === '/api/v1/desktop/payment/orders/77') {
+        send({
+          id: 77, out_trade_no: 'ORD-77', alipay_memo_code: '482916', amount: 50, pay_amount: 50, currency: 'CNY',
+          status: 'PENDING', order_type: 'balance', payment_type: 'alipay',
+          created_at: '2026-12-14T00:00:00Z', expires_at: '2099-01-01T00:00:00Z',
+        })
+        return true
+      }
+      if (path === '/api/v1/desktop/payment/orders/my') {
+        send({
+          items: [{
+            id: 77, out_trade_no: 'ORD-77', alipay_memo_code: '482916', amount: 50, pay_amount: 50, currency: 'CNY',
+            status: 'PENDING', order_type: 'balance', payment_type: 'alipay',
+            created_at: '2026-12-14T00:00:00Z', expires_at: '2099-01-01T00:00:00Z',
+          }, {
+            id: 78, out_trade_no: 'ORD-78', alipay_memo_code: '   ', amount: 10, pay_amount: 10, currency: 'CNY',
+            status: 'COMPLETED', order_type: 'balance', payment_type: 'wxpay',
+            created_at: '2026-12-14T00:00:00Z', expires_at: '2099-01-01T00:00:00Z',
+          }],
+          total: 2, page: 1, page_size: 20,
+        })
+        return true
+      }
+      if (path === '/api/v1/desktop/payment/recharge-batches/41') {
+        send({
+          id: 41, status: 'OPEN', expires_at: '2099-01-01T00:00:00Z',
+          amount_cents: 15000, pay_cents: 15000, credit_cents: 15000, bonus_cents: 0, completion_bonus_cents: 0,
+          paid_cents: 0, credited_cents: 0, awarded_bonus_cents: 0, channel_id: '31', channel_name: '支付宝',
+          parts: [{ pay_cents: 7501 }, { pay_cents: 7499 }],
+          next_part: 1, can_continue: true, code_uncertain: false,
+          payment: {
+            order_id: 91, amount: 75.01, pay_amount: 75.01, currency: 'CNY', payment_type: 'alipay',
+            out_trade_no: 'ORD-91', alipay_memo_code: '619042', qr_code: 'https://qr.alipay.com/bax00091',
+            expires_at: '2099-01-01T00:00:00Z',
+          },
+          payments: [{ order_id: 91, part: 1, status: 'PENDING' }],
+        })
+        return true
+      }
+      return false
+    },
+  })
+  await f.account.signInWithPassword('user@example.com', 'password')
+  const created = await f.account.createOrder({ amount: 50, method: 'alipay', kind: 'balance', planId: null })
+  expect(created).toMatchObject({ ok: true, data: { id: '77', alipayMemoCode: '482916' } })
+  const detail = await f.account.getOrder('77' as PaymentOrderId, false)
+  expect(detail).toMatchObject({ ok: true, data: { id: '77', alipayMemoCode: '482916' } })
+  const listed = await f.account.getOrders({ page: 1, pageSize: 20, status: '' })
+  expect(listed).toMatchObject({ ok: true, data: { items: [{ id: '77', alipayMemoCode: '482916' }, { id: '78' }] } })
+  if (listed.ok) expect(listed.data.items[1]).not.toHaveProperty('alipayMemoCode')
+  const batch = await f.account.updateRechargeBatch({ kind: 'refresh', id: '41' as import('../src/types.ts').RechargeBatchId })
+  expect(batch).toMatchObject({ ok: true, data: { id: '41', payment: { id: '91', alipayMemoCode: '619042' } } })
+})
+
+it('handles invoice feature switch, Alipay business QR verification, and daily check-in', async () => {
+  let verifyCalls = 0
+  let verifyBusinessBodies: Array<Record<string, unknown>> = []
+  const pngBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WlqI4sAAAAASUVORK5CYII=', 'base64')
+  const f = await accountFixture({
+    protocol: 'auto',
+    feature: (req, res, raw) => {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const path = url.pathname
+      const send = (data: unknown, status = 200, envelope = true) => {
+        res.statusCode = status
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify(envelope ? { code: 0, data } : data))
+      }
+      if (path === '/api/v1/settings/public') {
+        send({ invoice_enabled: false })
+        return true
+      }
+      if (path === '/api/v1/desktop/invoices') {
+        send({ message: 'Invoicing is disabled' }, 403, false)
+        return true
+      }
+      if (path === '/api/v1/desktop/payment/orders' && req.method === 'POST') {
+        send({
+          order_id: 88, amount: 25, pay_amount: 25, currency: 'CNY', payment_type: 'alipay_business',
+          business_attempts_left: 3, business_qr_image: true, expires_at: '2099-01-01T00:00:00Z',
+        })
+        return true
+      }
+      if (path === '/api/v1/desktop/payment/orders/88') {
+        send({
+          id: 88, out_trade_no: 'ORD-88', amount: 25, pay_amount: 25, currency: 'CNY', status: 'PENDING',
+          order_type: 'balance', payment_type: 'alipay_business', business_attempts_left: 3,
+          created_at: '2026-12-21T00:00:00Z', expires_at: '2099-01-01T00:00:00Z',
+        })
+        return true
+      }
+      if (path === '/api/v1/desktop/payment/orders/verify') {
+        verifyCalls++
+        send({ id: 88, status: 'PENDING' })
+        return true
+      }
+      if (path === '/api/v1/desktop/payment/orders/88/business-qr-image') {
+        res.setHeader('Content-Type', 'image/png')
+        res.end(pngBytes)
+        return true
+      }
+      if (path === '/api/v1/desktop/payment/orders/verify-business' && req.method === 'POST') {
+        verifyBusinessBodies.push(JSON.parse(raw.toString('utf8')) as Record<string, unknown>)
+        send({
+          id: 88, out_trade_no: 'ORD-88', amount: 25, pay_amount: 25, currency: 'CNY', status: 'COMPLETED',
+          order_type: 'balance', payment_type: 'alipay_business', business_attempts_left: 2,
+          created_at: '2026-12-21T00:00:00Z', expires_at: '2099-01-01T00:00:00Z',
+        })
+        return true
+      }
+      if (path === '/api/v1/desktop/check-in' && req.method === 'GET') {
+        const includeHistory = url.searchParams.get('history') === 'true'
+        send({
+          enabled: true, today: '2026-12-21', reset_at: '2026-12-22T00:00:00Z', timezone: 'Asia/Shanghai',
+          checked_in: false, reward: 0, claimed: false, auto_by_spend: false, spend_threshold: 0, spent: 0, balance: 12.5,
+          ...(includeHistory ? { history: { records: [{ date: '2026-12-20', reward: 1.25, automatic: false }], total_reward: 1.25, longest_streak: 2 } } : {}),
+        })
+        return true
+      }
+      if (path === '/api/v1/desktop/check-in' && req.method === 'POST') {
+        send({
+          enabled: true, today: '2026-12-21', reset_at: '2026-12-22T00:00:00Z', timezone: 'Asia/Shanghai',
+          checked_in: true, reward: 2.5, claimed: true, auto_by_spend: false, spend_threshold: 0, spent: 0, balance: 15.0,
+        })
+        return true
+      }
+      return false
+    },
+  })
+  const signedIn = await f.account.signInWithPassword('user@example.com', 'password')
+  expect(signedIn.invoiceEnabled).toBe(false)
+  const invoices = await f.account.getInvoices({ page: 1, pageSize: 20, status: '' })
+  expect(invoices).toEqual({ ok: false, error: 'invoice-disabled' })
+
+  const created = await f.account.createOrder({ amount: 25, method: 'alipay_business', kind: 'balance', planId: null })
+  expect(created).toMatchObject({ ok: true, data: { id: '88', businessAttemptsLeft: 3, businessQrImage: true } })
+  const qr = await f.account.getBusinessQrImage('88' as PaymentOrderId)
+  expect(qr).toEqual({ ok: true, data: `data:image/png;base64,${pngBytes.toString('base64')}` })
+  const polled = await f.account.getOrder('88' as PaymentOrderId, true)
+  expect(polled).toMatchObject({ ok: true, data: { id: '88', businessAttemptsLeft: 3 } })
+  expect(verifyCalls).toBe(0)
+  const invalid = await f.account.verifyBusinessPayment('88' as PaymentOrderId, '12345')
+  expect(invalid).toEqual({ ok: false, error: 'business-suffix' })
+  const verified = await f.account.verifyBusinessPayment('88' as PaymentOrderId, '654321')
+  expect(verified).toMatchObject({ ok: true, data: { id: '88', status: 'COMPLETED', businessAttemptsLeft: 2 } })
+  expect(verifyBusinessBodies).toEqual([{ order_id: 88, suffix: '654321' }])
+
+  const checkIn = await f.account.getDailyCheckIn(true)
+  expect(checkIn).toMatchObject({ ok: true, data: { enabled: true, checkedIn: false, history: { totalReward: 1.25, longestStreak: 2 } } })
+  const claimed = await f.account.claimDailyCheckIn()
+  expect(claimed).toMatchObject({ ok: true, data: { checkedIn: true, claimed: true, reward: 2.5, balance: 15 } })
+  expect((await f.account.getState()).profile?.balance).toBe(15)
 })

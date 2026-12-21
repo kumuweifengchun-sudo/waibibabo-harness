@@ -1528,15 +1528,15 @@ describe('continuable image Queue prompts', () => {
     },
   }
 
-  it('checks the subagent tree root model before accepting an image from a member', async () => {
+  it('delivers a member image without checking the root model', async () => {
     const { ctx, parent } = await setup(['hang'])
     const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'caller' })
     const sender = ctx.agents.get(started.childId)!
     const resolve = vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({ inputModalities: ['text'] } as never)
     try {
       await expect(ctx.subagents.sendMessage(sender, parent.id, [imageBlock], { signal: testSignal }))
-        .rejects.toMatchObject({ code: 'MODEL_DOES_NOT_SUPPORT_IMAGES' })
-      expect(parent.inbox.nextStep).toHaveLength(0)
+        .resolves.toBeTypeOf('string')
+      expect(resolve).not.toHaveBeenCalled()
     } finally {
       resolve.mockRestore()
       await started.dispose()
@@ -1562,16 +1562,16 @@ describe('continuable image Queue prompts', () => {
     }
   })
 
-  it('admits an image when a cold child is restored with an image-capable selection', async () => {
+  it('restores a cold child and records its image without a capability lookup', async () => {
     const { ctx, parent } = await setup([textResponse('first'), textResponse('image answer')])
     parkParent(ctx, parent)
     const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
     await waitNoActivation(ctx, started.childId)
-    const resolve = vi.spyOn(ctx.llm, 'resolveModelInfo').mockResolvedValue({ inputModalities: ['text', 'image'] } as never)
+    const resolve = vi.spyOn(ctx.llm, 'resolveModelInfo')
     try {
       await expect(queuePrompt(ctx, started.childId, [imageBlock])).resolves.toBeTypeOf('string')
       await waitNoActivation(ctx, started.childId)
-      expect(resolve).toHaveBeenCalledWith('mock', 'mock', testSignal)
+      expect(resolve).not.toHaveBeenCalled()
       const stored = await loadStoredSession(ctx.sessionPersistence, started.childId)
       expect(stored.events.some(event => event.type === 'user/message'
         && event.data.content.some(block => block.type === 'image'))).toBe(true)
@@ -1581,26 +1581,7 @@ describe('continuable image Queue prompts', () => {
     }
   })
 
-  it('refuses an image follow-up when the child model declines image input, leaving no partial message', async () => {
-    const { ctx, parent } = await setup([textResponse('child work')])
-    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
-    await waitNoActivation(ctx, started.childId)
-    const resolve = vi.spyOn(ctx.llm, 'resolveModelInfo')
-      .mockResolvedValue({ inputModalities: ['text'] } as never)
-
-    await expect(queuePrompt(ctx, started.childId, [
-      { type: 'text' as const, text: 'see this' },
-      imageBlock,
-    ]))
-      .rejects.toMatchObject({ code: 'MODEL_DOES_NOT_SUPPORT_IMAGES' })
-
-    expect(resolve).toHaveBeenCalledWith('mock', 'mock', testSignal)
-    const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
-    expect(hasUserText(loaded.events, 'see this')).toBe(false)
-    await drainManager(ctx)
-  })
-
-  it('delivers an image follow-up to a resident child when its model accepts image input', async () => {
+  it('delivers an image follow-up to a resident child after switching to a text-only model', async () => {
     const releaseFirst = Promise.withResolvers<undefined>()
     const adapter = new GatedAdapter([
       { chunks: textResponse('child work'), gate: releaseFirst.promise },
@@ -1611,8 +1592,7 @@ describe('continuable image Queue prompts', () => {
     await vi.waitFor(() => {
       expect(adapter.requests).toHaveLength(1)
     })
-    vi.spyOn(ctx.llm, 'resolveModelInfo')
-      .mockResolvedValue({ inputModalities: ['text', 'image'] } as never)
+    await ctx.subagents.selectModel(started.childId, { provider: 'mock', model: 'text-only' }, { kind: 'user' }, testSignal)
 
     await queuePrompt(ctx, started.childId, [
       { type: 'text' as const, text: 'compare' },
@@ -1630,105 +1610,6 @@ describe('continuable image Queue prompts', () => {
     ])
     await drainManager(ctx)
   })
-
-  it('orders model switches after an image capability read and rejects later images on the new model', async () => {
-    const releaseFirst = Promise.withResolvers<undefined>()
-    const adapter = new GatedAdapter([
-      { chunks: textResponse('first answer'), gate: releaseFirst.promise },
-      { chunks: textResponse('queued image answer') },
-    ])
-    const { ctx, parent } = await setupWith(adapter)
-    parkParent(ctx, parent)
-    const capability = Promise.withResolvers<{ inputModalities: string[] }>()
-    const entered = Promise.withResolvers<undefined>()
-    try {
-      const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
-      await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
-      await ctx.subagents.selectModel(started.childId, { provider: 'mock', model: 'vision' }, { kind: 'user' }, testSignal)
-      const child = ctx.agents.get(started.childId)!
-      const resolve = vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementationOnce(() => {
-        entered.resolve(undefined)
-        return capability.promise as never
-      }).mockResolvedValue({ inputModalities: ['text'] } as never)
-      const admitted = queuePrompt(ctx, started.childId, [imageBlock])
-      await entered.promise
-      const selected = ctx.subagents.selectModel(started.childId, { provider: 'mock', model: 'text-only' }, { kind: 'user' }, testSignal)
-      expect(child.model.current()).toEqual({ provider: 'mock', model: 'vision' })
-      capability.resolve({ inputModalities: ['text', 'image'] })
-      await expect(admitted).resolves.toBeTypeOf('string')
-      await expect(selected).resolves.toEqual({ provider: 'mock', model: 'text-only' })
-      expect(resolve.mock.calls[0]?.slice(0, 2)).toEqual(['mock', 'vision'])
-      expect(child.inbox.nextTurn.some(item => item.content.some(block => block.type === 'image'))).toBe(true)
-      await expect(queuePrompt(ctx, started.childId, [imageBlock]))
-        .rejects.toMatchObject({ code: 'MODEL_DOES_NOT_SUPPORT_IMAGES' })
-      expect(resolve.mock.calls[1]?.slice(0, 2)).toEqual(['mock', 'text-only'])
-      releaseFirst.resolve(undefined)
-      await waitNoActivation(ctx, started.childId)
-    } finally {
-      capability.resolve({ inputModalities: ['text', 'image'] })
-      releaseFirst.resolve(undefined)
-      await ctx.fiber.dispose()
-    }
-  })
-
-  it('re-checks the disposal cutoff when a drain begins during a live image capability read', async () => {
-    const releaseFirst = Promise.withResolvers<undefined>()
-    const adapter = new GatedAdapter([{ chunks: textResponse('child work'), gate: releaseFirst.promise }])
-    const { ctx, parent } = await setupWith(adapter)
-    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
-    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
-    const capability = Promise.withResolvers<{ inputModalities: string[] }>()
-    const readingCapability = Promise.withResolvers<undefined>()
-    vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementation(() => {
-      readingCapability.resolve(undefined)
-      return capability.promise as never
-    })
-
-    const delivery = queuePrompt(ctx, started.childId, [imageBlock])
-    try {
-      await Promise.race([readingCapability.promise, delivery])
-      releaseFirst.resolve(undefined)
-      const draining = drainManager(ctx)
-      capability.resolve({ inputModalities: ['text', 'image'] })
-
-      await expect(delivery).rejects.toMatchObject({ code: 'DRAINING' })
-      await draining
-    } finally {
-      releaseFirst.resolve(undefined)
-      capability.resolve({ inputModalities: ['text', 'image'] })
-      await Promise.allSettled([delivery, drainManager(ctx)])
-    }
-  })
-
-  it('rejects a materialized image follow-up whose capability read raced a drain', async () => {
-    const { ctx, parent } = await setup([textResponse('child work')])
-    const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
-    await waitNoActivation(ctx, started.childId)
-    const capability = Promise.withResolvers<{ inputModalities: string[] }>()
-    const readingCapability = Promise.withResolvers<undefined>()
-    vi.spyOn(ctx.llm, 'resolveModelInfo').mockImplementation(() => {
-      readingCapability.resolve(undefined)
-      return capability.promise as never
-    })
-
-    const delivery = queuePrompt(ctx, started.childId, [imageBlock])
-    try {
-      await Promise.race([readingCapability.promise, delivery])
-      const draining = drainManager(ctx)
-      capability.resolve({ inputModalities: ['text', 'image'] })
-
-      await expect(delivery).rejects.toMatchObject({ code: 'ACTIVATION_CLOSING' })
-      await draining
-    } finally {
-      capability.resolve({ inputModalities: ['text', 'image'] })
-      await Promise.allSettled([delivery, drainManager(ctx)])
-    }
-    const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
-    expect(loaded.events.some(event => event.type === 'user/message'
-      && event.data.content.some(block => block.type === 'image'))).toBe(false)
-  })
-
-
 })
 
 describe('target-only Queue residency routing', () => {

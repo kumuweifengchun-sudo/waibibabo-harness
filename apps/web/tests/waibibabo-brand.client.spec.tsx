@@ -10,7 +10,7 @@ it('renders the product name and supplied artwork through the assembled client m
   mountAssembledApp({ bundleDirectories: ['packages/bundle/waibibabo'], exclude: ['@deepseek-ai/dsh-sub2api-account'] })
   expect(await screen.findByText('Waibibabo Harnesss', {}, { timeout: 10000 })).toBeTruthy()
   expect(screen.getByText('WSS')).toBeTruthy()
-  expect(screen.getAllByText('0.1.3')).toHaveLength(2)
+  expect(screen.getAllByText('0.1.4')).toHaveLength(2)
   expect(document.querySelectorAll('img[src*="dsh-waibibabo/assets/colorful-"]').length).toBeGreaterThanOrEqual(2)
   expect(screen.queryByText('DSH 本地构建')).toBeNull()
   expect(screen.queryByText('探索未至之境')).toBeNull()
@@ -61,6 +61,10 @@ it('mounts the native platform pages through the shipped client registrations', 
   remote.mock.unary('sub2apiAccount/getSubscriptions', () => ok({ ok: true, data: [] }))
   remote.mock.unary('sub2apiAccount/getOrders', () => ok({ ok: true, data: { items: [], total: 0, page: 1, pageSize: 20 } }))
   remote.mock.unary('sub2apiAccount/getInvoices', () => ok({ ok: true, data: { items: [], total: 0 } }))
+  remote.mock.unary('sub2apiAccount/getDailyCheckIn', () => ok({ ok: true, data: {
+    enabled: false, today: '', resetAt: '', timezone: '', checkedIn: false, reward: 0, claimed: false,
+    autoBySpend: false, spendThreshold: 0, spent: 0, balance: 0,
+  } }))
   remote.mock.unary('sub2apiAccount/getUsage', () => ok({ ok: true, data: {
     items: [], page: 1, pageSize: 20, total: 0, totalPages: 1, requests: 0, tokens: 0, cost: 0,
   } }))

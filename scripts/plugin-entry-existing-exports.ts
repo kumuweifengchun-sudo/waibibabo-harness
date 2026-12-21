@@ -96,9 +96,9 @@ export const EXISTING_PLUGIN_ENTRY_EXPORTS = {
     'errorChain', 'expandAssistantStream', 'fileHandleText', 'freezeMessage', 'isAgentLoopRequest',
     'isContextWindowExceededError', 'isHarnessError', 'isQuotaExceededError', 'isTokenDelta', 'isVisibleChunk',
     'joinAssistantStreamText', 'lastAssistantStreamChunk', 'markAgentLoopRequest',
-    'offloadedImageText', 'projectFilesToText', 'projectImagesForTextModel', 'projectOffloadedImages',
+    'offloadedImageText', 'projectFilesToText', 'projectOffloadedImages',
     'projectToolUpdates', 'requestImageHandleText', 'requiredImageOffload', 'resolveImageAttachmentAccess',
-    'resolveRetryPolicy', 'runFirstTokenTime', 'runFirstVisibleTime', 'textOnlyImageText', 'userAgent',
+    'resolveRetryPolicy', 'runFirstTokenTime', 'runFirstVisibleTime', 'userAgent',
   ],
   '@deepseek-ai/dsh-llm-pi-ai': ['PiAiAdapter', 'supportedProtocols'],
   '@deepseek-ai/dsh-llm-replay': [

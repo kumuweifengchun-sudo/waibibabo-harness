@@ -59,7 +59,7 @@ function decodeImage(block: Extract<AcpContentBlock, { type: 'image' }>): SaveIm
   return { data, mediaType }
 }
 
-/** Resolve the exact current route and require explicit image input support. */
+/** Verify that the current model route resolves before saving images. */
 async function assertImageRoute(ctx: Context, route: ModelSelection | undefined, signal: AbortSignal): Promise<void> {
   const provider = route?.provider
   const model = route?.model
@@ -67,20 +67,16 @@ async function assertImageRoute(ctx: Context, route: ModelSelection | undefined,
   if (provider === undefined || model === undefined || llm === undefined) {
     throw new AcpContentError('the current model route could not be resolved for image input', 'invalid')
   }
-  let info: Awaited<ReturnType<typeof llm.resolveModelInfo>>
   try {
-    info = await llm.resolveModelInfo(provider, model, signal)
+    await llm.resolveModelInfo(provider, model, signal)
   } catch (error: unknown) {
     throw new AcpContentError('the current model route could not be verified for image input', 'internal', { cause: error })
-  }
-  if (info.inputModalities === undefined || !info.inputModalities.includes('image')) {
-    throw new AcpContentError(`model "${model}" does not declare image input`, 'invalid')
   }
 }
 
 /**
  * Determine whether initialization may truthfully advertise inline image prompts.
- * Unknown service, route, capability, or deployment media support is negative.
+ * The configured route must resolve and the store must accept a supported format.
  * @param ctx - bridge context carrying optional attachment and model services.
  * @param provider - configured provider route used for newly created sessions.
  * @param model - configured exact model id used for newly created sessions.
@@ -96,8 +92,8 @@ export async function supportsAcpImagePrompts(
   if (attachments === undefined || llm === undefined || provider === undefined || model === undefined) return false
   if (!attachments.imageLimits.mediaTypes.some(mediaType => IMAGE_MEDIA_TYPES.includes(mediaType))) return false
   try {
-    const info = await llm.resolveModelInfo(provider, model)
-    return info.inputModalities?.includes('image') === true
+    await llm.resolveModelInfo(provider, model)
+    return true
   } catch {
     return false
   }

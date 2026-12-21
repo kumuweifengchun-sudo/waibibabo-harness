@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-test-runtime'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ComponentProps } from 'react'
-import { AccountContent, AccountGate, type ClientAccountState } from '../src/client/AccountSection.tsx'
+import { AccountContent, AccountGate, initialCheckInState, type CheckInState, type ClientAccountState } from '../src/client/AccountSection.tsx'
 import { zh } from '../src/client/locales.ts'
 import { initialUsageState } from '../src/client/usage-state.ts'
 import type { AccountView, Sub2apiGroupId, Sub2apiUserId } from '../src/types.ts'
@@ -18,9 +18,10 @@ const initial: AccountView = {
   modelLimits: { contextWindow: 262144, maxInputTokens: 229376, maxOutputTokens: 32768 }, usage: null, error: null,
 }
 
-function account(view: Partial<AccountView> = {}, language = zh, gate = false) {
+function account(view: Partial<AccountView> = {}, language = zh, gate = false, checkIn: Partial<CheckInState> = {}) {
   const store = createSnapshotStore<ClientAccountState>({ view: { ...initial, ...view },
     busy: false, failed: false, loginVisible: true, usageVisible: false })
+  const checkInStore = createSnapshotStore<CheckInState>({ ...initialCheckInState(), ...checkIn })
   const actions = {
     registrationOptions: vi.fn(async () => ({ ok: true as const, data: { enabled: true, emailVerification: true, registrationCode: true,
       promo: false, affiliate: true, captcha: false, notice: '', agreements: [{ id: 'terms', title: '服务协议' }] } })),
@@ -28,11 +29,12 @@ function account(view: Partial<AccountView> = {}, language = zh, gate = false) {
     registerAccount: vi.fn(async () => ({ ok: true as const, data: null })),
     signIn: vi.fn(), start: vi.fn(), verify: vi.fn(), cancel: vi.fn(), openBilling: vi.fn(),
     refresh: vi.fn(), signOut: vi.fn(), selectGroup: vi.fn(), setGroupVisibility: vi.fn(), setAccountOrigin: vi.fn(),
-    showLogin: vi.fn(), showUsage: vi.fn(), loadUsage: vi.fn(),
+    showLogin: vi.fn(), showUsage: vi.fn(), loadUsage: vi.fn(), loadCheckIn: vi.fn(), claimCheckIn: vi.fn(),
     setProtocol: vi.fn(), setTransport: vi.fn(), setGroupLimitOverride: vi.fn(),
     setModelLimitOverride: vi.fn(), setModelLimits: vi.fn() }
   const props = { ...actions, useAccount: bindSnapshotSelector(store),
     useUsage: bindSnapshotSelector(createSnapshotStore(initialUsageState(new Date(2026, 10, 12)))),
+    useCheckIn: bindSnapshotSelector(checkInStore),
     renderFactorySlot: vi.fn(), useFactorySlot: vi.fn(),
     renderSlot: () => <img src="/product-logo.png" alt="" />,
     t: (key: keyof typeof zh, params?: Record<string, string>) =>
@@ -211,5 +213,44 @@ describe('platform account UI', () => {
     account({ status: 'signed-in' })
     expect(screen.getByText(zh.balance).parentElement?.textContent).toBe(zh.balance + '—')
     expect(screen.queryByLabelText(zh.password)).toBeNull()
+  })
+
+  it('renders manual daily check-in, claims rewards, and opens history', () => {
+    const actions = account(
+      { status: 'signed-in', profile: { id: '7' as Sub2apiUserId, name: 'Example', email: 'user@example.com', balance: 10 } },
+      zh,
+      false,
+      {
+        data: {
+          enabled: true, today: '2026-12-21', resetAt: '2026-12-22T00:00:00Z', timezone: 'Asia/Shanghai',
+          checkedIn: false, reward: 0, claimed: false, autoBySpend: false, spendThreshold: 0, spent: 0, balance: 10,
+          history: { records: [{ date: '2026-12-20', reward: 1.5, automatic: false }], totalReward: 1.5, longestStreak: 3 },
+        },
+      },
+    )
+    expect(actions.loadCheckIn).toHaveBeenCalledWith(false)
+    fireEvent.click(screen.getByRole('button', { name: zh.checkInAction }))
+    expect(actions.claimCheckIn).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: zh.checkInHistory }))
+    expect(actions.loadCheckIn).toHaveBeenCalledWith(true)
+    const dialog = within(screen.getByRole('dialog', { name: zh.checkInHistory }))
+    expect(dialog.getByText('2026-12-20')).toBeTruthy()
+    expect(dialog.getByText('+1.50')).toBeTruthy()
+  })
+
+  it('shows auto-by-spend progress without a manual claim button', () => {
+    account(
+      { status: 'signed-in', profile: { id: '7' as Sub2apiUserId, name: 'Example', email: 'user@example.com', balance: 10 } },
+      zh,
+      false,
+      {
+        data: {
+          enabled: true, today: '2026-12-21', resetAt: '2026-12-22T00:00:00Z', timezone: 'Asia/Shanghai',
+          checkedIn: false, reward: 0, claimed: false, autoBySpend: true, spendThreshold: 5, spent: 2.5, balance: 10,
+        },
+      },
+    )
+    expect(screen.queryByRole('button', { name: zh.checkInAction })).toBeNull()
+    expect(screen.getByText(/5\.00.*2\.50/u)).toBeTruthy()
   })
 })

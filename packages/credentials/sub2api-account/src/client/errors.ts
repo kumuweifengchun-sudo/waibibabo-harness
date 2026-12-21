@@ -14,5 +14,9 @@ export const failureKeys: Record<AccountFailure, AccountKey> = {
   uncertain: 'uncertain', conflict: 'conflict', 'invoice-evidence': 'invoiceEvidence', 'gateway-unavailable': 'gatewayUnavailable',
   'insecure-gateway': 'insecureGateway', balance: 'insufficientBalance',
   'model-limits': 'modelLimitsInvalid', 'payment-gateway': 'paymentGatewayError',
-  'account-line-unavailable': 'accountLineUnavailable',
+  'account-line-unavailable': 'accountLineUnavailable', 'client-restricted': 'clientRestricted',
+  'business-suffix': 'businessSuffixError', 'business-exhausted': 'businessExhausted',
+  'business-inactive': 'businessInactive', 'business-ambiguous': 'businessAmbiguous',
+  'business-lookup': 'businessLookup', 'check-in-automatic': 'checkInAutomatic',
+  'invoice-disabled': 'invoiceDisabled',
 }

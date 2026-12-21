@@ -409,4 +409,79 @@ describe('Sub2API account through Loader', () => {
     expect(f.context.llm.listProviders().map(p => p.id)).toEqual(['sub2api-u7-g9', 'sub2api-u7-g15'])
     expect(hiddenGroupKeyCalls()).toBe(hiddenCallsBeforeRefresh)
   })
+
+  it('surfaces antigravity_only group 403 client restrictions as CLIENT_RESTRICTED instead of AUTH without retrying', async () => {
+    let inferenceCalls = 0
+    const f = await fixture({
+      protocol: 'auto',
+      agentLoop: true,
+      groups: [{ id: 18, name: 'Gemini科研分组', platform: 'antigravity', antigravity_only: true }],
+      groupModels: { 18: ['gemini-4-neon'] },
+      feature: (req, res) => {
+        const path = new URL(req.url ?? '/', 'http://localhost').pathname
+        if (req.method === 'POST' && path.startsWith('/v1beta/models/')) {
+          inferenceCalls++
+          res.writeHead(403, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+            error: {
+              code: 403,
+              message: 'This group only allows official Antigravity clients',
+              status: 'PERMISSION_DENIED',
+            },
+          }))
+          return true
+        }
+        return false
+      },
+    })
+
+    const signedIn = await f.account.signInWithPassword('user@example.com', 'password')
+    expect(signedIn.groups).toEqual([
+      expect.objectContaining({ id: '18', name: 'Gemini科研分组', platform: 'antigravity', antigravityOnly: true }),
+    ])
+
+    const prepared = await f.context.llm.prepareCall({ provider: 'sub2api-u7-g18', model: 'gemini-4-neon' })
+    const chunks = []
+    for await (const chunk of prepared.stream({ ...prepared.config, messages: [{ role: 'user', content: [{ type: 'text', text: '1' }] }] })) {
+      chunks.push(chunk)
+    }
+    const finish = chunks.find(chunk => chunk.type === 'finish')
+    expect(finish).toMatchObject({
+      type: 'finish',
+      reason: {
+        kind: 'error',
+        failure: {
+          code: 'CLIENT_RESTRICTED',
+          message: expect.stringContaining('当前分组「Gemini科研分组」仅限官方 Antigravity 客户端调用（403）') as string,
+        },
+      },
+    })
+    expect(inferenceCalls).toBe(1)
+    expect((await f.account.getState()).status).toBe('signed-in')
+
+    // Preserves antigravityOnly across catalog cache reload.
+    const entry = [...f.context.loader.entries()].find(value => value.options.id === 'account')!
+    await entry.update({ disabled: true })
+    await entry.update({ disabled: false })
+    expect((await f.context.sub2apiAccount.getState()).groups).toEqual([
+      expect.objectContaining({ id: '18', antigravityOnly: true }),
+    ])
+  })
+
+  it('prefers a non-antigravityOnly group on initial sign-in while preserving an explicit selection', async () => {
+    const f = await fixture({
+      groups: [
+        { id: 18, name: 'Official Antigravity', platform: 'antigravity', antigravity_only: true },
+        { id: 21, name: 'OpenAI Main', platform: 'openai' },
+      ],
+      groupModels: { 18: ['gemini-4-neon'], 21: ['gpt-6.3-astra'] },
+    })
+
+    const signedIn = await f.account.signInWithPassword('user@example.com', 'password')
+    expect(signedIn.selectedGroup).toBe('21')
+
+    const switched = await f.account.selectGroup('18' as Sub2apiGroupId)
+    expect(switched.selectedGroup).toBe('18')
+    const refreshed = await f.account.refresh()
+    expect(refreshed.selectedGroup).toBe('18')
+  })
 })

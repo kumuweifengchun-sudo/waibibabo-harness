@@ -20,6 +20,9 @@ export const LLM_FAILURE_CODES = {
   ACCOUNT_SIGN_IN_REQUIRED: {},
   ACCOUNT_TOKEN_INVALID: {},
   AUTH: {},
+  // The provider or gateway rejected the request because this client is not permitted by
+  // the target group or account policy (for example, an official-client-only group).
+  CLIENT_RESTRICTED: {},
   CLIENT_UPGRADE_REQUIRED: {},
   CONTENT_REFUSED: {},
   CONTEXT_WINDOW_EXCEEDED: {},

@@ -646,7 +646,7 @@ listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<Subagen
  * call. Queue delivery targets a later turn; steer delivery targets the
  * nearest step and retains the Agent loop's best-effort fallback semantics.
  * Image parts are admitted and persisted through the attachment store
- * before delivery, and the child's model must accept image input.
+ * before delivery regardless of the selected model's input modalities.
  * Cold resume at capacity rejects with `subagent/delivery-unavailable`.
  * Access is checked on the target Session before attachment admission or restoration.
  * @param request - target id, delivery, minted identity, content, and optional browser zone.

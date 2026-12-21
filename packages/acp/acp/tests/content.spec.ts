@@ -82,8 +82,8 @@ describe('ACP rich content codec', () => {
     await expect(supportsAcpImagePrompts(absent(store, imageLlm), 'p', undefined)).resolves.toBe(false)
     await expect(supportsAcpImagePrompts(absent(noMediaStore, imageLlm), 'p', 'm')).resolves.toBe(false)
     await expect(supportsAcpImagePrompts(absent(store, brokenLlm), 'p', 'm')).resolves.toBe(false)
-    await expect(supportsAcpImagePrompts(absent(store, unknownLlm), 'p', 'm')).resolves.toBe(false)
-    await expect(supportsAcpImagePrompts(absent(store, textLlm), 'p', 'm')).resolves.toBe(false)
+    await expect(supportsAcpImagePrompts(absent(store, unknownLlm), 'p', 'm')).resolves.toBe(true)
+    await expect(supportsAcpImagePrompts(absent(store, textLlm), 'p', 'm')).resolves.toBe(true)
     await expect(supportsAcpImagePrompts(absent(store, imageLlm), 'p', 'm')).resolves.toBe(true)
   })
 
@@ -109,7 +109,7 @@ describe('ACP rich content codec', () => {
     expect(fixture.saveImages).not.toHaveBeenCalled()
   })
 
-  it('requires the advertised capability, store, and exact image-capable route', async () => {
+  it('requires the advertised capability, store, and a resolvable route', async () => {
     const prompt = [{ type: 'image', data: 'AQ==', mimeType: 'image/png' }] as const
     const capable = admissionFixture()
     await expect(admitAcpPrompt(capable.ctx, capable.route, prompt, false, new AbortController().signal))
@@ -137,13 +137,13 @@ describe('ACP rich content codec', () => {
     const unknown = admissionFixture()
     unknown.resolveModelInfo.mockResolvedValueOnce({ provider: 'mock', id: 'vision', name: 'vision' })
     await expect(admitAcpPrompt(unknown.ctx, unknown.route, prompt, true, new AbortController().signal))
-      .rejects.toThrow(/does not declare image input/)
+      .resolves.toHaveLength(1)
     const textOnly = admissionFixture()
     textOnly.resolveModelInfo.mockResolvedValueOnce({
       provider: 'mock', id: 'vision', name: 'vision', inputModalities: ['text'],
     })
     await expect(admitAcpPrompt(textOnly.ctx, textOnly.route, prompt, true, new AbortController().signal))
-      .rejects.toThrow(/does not declare image input/)
+      .resolves.toHaveLength(1)
 
     const routed = admissionFixture({ provider: 'live', model: 'vision-2' })
     await expect(admitAcpPrompt(routed.ctx, routed.route, prompt, true, new AbortController().signal)).resolves.toHaveLength(1)

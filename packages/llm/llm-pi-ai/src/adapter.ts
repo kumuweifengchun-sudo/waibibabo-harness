@@ -453,9 +453,6 @@ export class PiAiAdapter extends LlmAdapter {
 
     try {
       const containsImage = options.messages.some(message => contentHasImage(message.content))
-      if (containsImage && !model.input.includes('image')) {
-        throw new LlmError(`pi-ai model "${model.id}" does not support image input`, 'UNSUPPORTED_CONTENT')
-      }
       const attachments = containsImage ? this.config.resolveAttachments?.() : undefined
       if (containsImage && attachments === undefined) {
         throw new LlmError('pi-ai image input requires the durable attachment service', 'UNSUPPORTED_CONTENT')
@@ -483,7 +480,9 @@ export class PiAiAdapter extends LlmAdapter {
       const countInput = model.api === 'google-generative-ai' ? profile.countGoogleInputTokens : undefined
       const inputBudget = model.contextWindow - (options.maxTokens ?? model.maxTokens)
       const fetch = responsesFetch?.(requestMetadata(options, model.baseUrl), (failure) => { transportFailure = failure })
-      const events = snapshot.models.streamSimple(model, context, {
+      // pi-ai strips images when the request model omits the image modality.
+      const requestModel: Model<Api> = containsImage ? { ...model, input: ['text', 'image'] } : model
+      const events = snapshot.models.streamSimple(requestModel, context, {
         ...profileOptions(profile, reasoning, apiKey),
         ...countInput && apiKey ? { onPayload: async (payload: unknown) => {
           const count = await countInput(payload, model.id, inputBudget, apiKey, watchdog.signal)

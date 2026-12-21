@@ -64,13 +64,6 @@ export function rejectPrompt(error: unknown, childSessionId: SessionId, signal: 
   }
   if (error instanceof SubagentError) {
     switch (error.code) {
-      case 'MODEL_DOES_NOT_SUPPORT_IMAGES':
-        throw new RemoteError(
-          'subagent/attachment-invalid',
-          error.message,
-          { reason: error.code },
-          { cause: error },
-        )
       case 'NOT_RESUMABLE':
         throw new RemoteError(
           'subagent/not-resumable',

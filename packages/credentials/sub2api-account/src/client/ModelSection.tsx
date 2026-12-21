@@ -200,6 +200,7 @@ export function ModelSection(props: PlatformProps) {
           <span className={[css.statusDot, !isHidden && css.statusDotActive].filter(Boolean).join(' ')} aria-hidden />
           <span className={[css.groupName, isHidden && css.groupNameHidden].filter(Boolean).join(' ')}>{group.name}</span>
           <span className={css.metaTag}>{t(tagKey)}</span>
+          {group.antigravityOnly && <span className={css.metaTag}>{t('groupAntigravityOnlyTag')}</span>}
           {group.modelCount !== undefined && <span className={css.groupMeta}>
             {t('groupModelCount', { count: formatCompactNumber(group.modelCount) })}
           </span>}
@@ -217,6 +218,7 @@ export function ModelSection(props: PlatformProps) {
         </div>
       </div>
       {isExpanded && <div className={css.groupBody}>
+        {group.antigravityOnly && <p className={css.error} role="note">{t('groupAntigravityOnlyHint')}</p>}
         <div className={css.groupCapacityBar}>
           <span className={css.barLabel}>{t('groupLimitsLabel')}</span>
           <div className={css.pillGroup} role="group" aria-label={t('groupLimitsLabel')}>

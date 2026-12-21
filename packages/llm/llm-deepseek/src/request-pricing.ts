@@ -10,8 +10,8 @@
  */
 
 import { MAX_IMAGE_BYTES } from './defaults.ts'
-import { offloadedImageText, requestImageHandleText, textOnlyImageText } from '@deepseek-ai/dsh-llm'
-import type { ImageAttachmentAccessResolver, ImageBlock, LlmImageRequestPrice, LlmImageRequestPricing } from '@deepseek-ai/dsh-llm'
+import { offloadedImageText, requestImageHandleText } from '@deepseek-ai/dsh-llm'
+import type { ImageAttachmentAccessResolver, LlmImageRequestPricing } from '@deepseek-ai/dsh-llm'
 import { longEdgeDimensions, requestImageDimensions } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
 import { deepSeekImageTokens, deepSeekRequestImageDimensions } from './image-tokens.ts'
@@ -65,23 +65,10 @@ export function resolveRequestImageTarget(
 }
 
 /**
- * Price one occurrence a text-only route substitutes with deterministic text,
- * reproducing the `projectImagesForTextModel` substitution `LlmRuntime`
- * applies before dispatching to a route without the `image` modality.
- */
-function textOnlyPrice(block: ImageBlock): LlmImageRequestPrice {
-  return { visualTokens: 0, text: textOnlyImageText(block.attachment) }
-}
-
-/**
  * Build the request-image pricing for one DeepSeek route from a validated
- * connection snapshot. Uncatalogued and text-only models price every
- * occurrence as its deterministic text substitution; image-capable models
- * price an offloaded occurrence as its placeholder text and a retained one by
- * its projected request dimensions, with each occurrence's handle or
- * placeholder text built through the same access resolution the serializer
- * uses. Access paths resolve at pricing time, so a path that changes before
- * the request only shifts the text price by its own length.
+ * connection snapshot. Retained images cost visual tokens plus handle text.
+ * Offloaded images cost only their placeholder text. Both use the same
+ * access resolution as the serializer.
  * @param connection - validated connection facts of the pricing resolution.
  * @param model - exact model id named by the request header.
  * @param resolveAccess - current execution-world access resolution shared with request serialization.
@@ -92,10 +79,7 @@ export function deepSeekImageRequestPricing(
   model: string,
   resolveAccess?: ImageAttachmentAccessResolver,
 ): LlmImageRequestPricing {
-  const catalogModel = connection.models.find(entry => entry.id === model)
-  if (catalogModel?.inputModalities?.includes('image') !== true) {
-    return { priceImages: images => images.map(textOnlyPrice) }
-  }
+  const catalogModel = connection.models.find(entry => entry.id === model) ?? { id: model }
   return {
     priceImages: images => images.map(({ attachment: ref, offloaded }) => {
       if (offloaded === true) {

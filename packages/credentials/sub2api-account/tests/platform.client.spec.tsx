@@ -9,7 +9,7 @@ import { ImagePanel } from '../src/client/ImagePanel.tsx'
 import { BillingSection } from '../src/client/BillingSection.tsx'
 import { InvoiceSection } from '../src/client/InvoiceSection.tsx'
 import { initialUsageState } from '../src/client/usage-state.ts'
-import type { AccountInjected, ClientAccountState } from '../src/client/AccountSection.tsx'
+import { initialCheckInState, type AccountInjected, type ClientAccountState } from '../src/client/AccountSection.tsx'
 import type { PlatformProps } from '../src/client/PlatformCommon.tsx'
 import type { AccountView, CheckoutView, GatewayId, ImageOutputId, InvoiceId, InvoiceRequest, PaymentChannelId, PaymentOrderId,
   RechargeBatchId, Sub2apiGroupId, Sub2apiUserId, SubscriptionPlanId } from '../src/types.ts'
@@ -38,7 +38,8 @@ function fixture(plans: CheckoutView['plans'] = [], generatedImages?: PlatformPr
       { model: 'gpt-5.1', choice: 'auto', effective: 'openai-responses', transport: 'sse' },
     ], usage: null, error: null }
   const account = createSnapshotStore<ClientAccountState>({ view, busy: false, failed: false, loginVisible: false, usageVisible: false })
-  const actions: AccountInjected = { hooks: { account, usage: createSnapshotStore(initialUsageState()) },
+  const actions: AccountInjected = { hooks: { account, usage: createSnapshotStore(initialUsageState()),
+    checkIn: createSnapshotStore(initialCheckInState()) },
     registrationOptions: vi.fn(), sendRegistrationCode: vi.fn(), registerAccount: vi.fn(),
     signIn: vi.fn(async () => {}), start: vi.fn(async () => {}), verify: vi.fn(async () => {}), cancel: vi.fn(async () => {}),
     signOut: vi.fn(async () => {}), refresh: vi.fn(async () => {}), selectGroup: vi.fn(async () => {}),
@@ -48,7 +49,8 @@ function fixture(plans: CheckoutView['plans'] = [], generatedImages?: PlatformPr
     setGroupLimitOverride: vi.fn(async () => {}),
     setModelLimitOverride: vi.fn(async () => {}), setModelLimits: vi.fn(async () => {}),
     setMediaFeatures: vi.fn(async () => {}),
-    showLogin: vi.fn(), showUsage: vi.fn(), loadUsage: vi.fn(async () => {}) }
+    showLogin: vi.fn(), showUsage: vi.fn(), loadUsage: vi.fn(async () => {}),
+    loadCheckIn: vi.fn(async () => {}), claimCheckIn: vi.fn(async () => {}) }
   const remote = {
     getGateways: vi.fn<PlatformRemote['getGateways']>(async () => ({ ok: true, value: { ok: true, data: gateways } })),
     setGateway: vi.fn<PlatformRemote['setGateway']>(async (id: GatewayId | null) => ({ ok: true, value: { ok: true, data: { ...gateways, selected: id } } })),
@@ -60,6 +62,8 @@ function fixture(plans: CheckoutView['plans'] = [], generatedImages?: PlatformPr
     getSubscriptions: vi.fn<PlatformRemote['getSubscriptions']>(async () => ({ ok: true, value: { ok: true, data: [] } })),
     getOrders: vi.fn<PlatformRemote['getOrders']>(async () => ({ ok: true, value: { ok: true, data: { items: [], total: 0, page: 1, pageSize: 20 } } })),
     createOrder: vi.fn<PlatformRemote['createOrder']>(failure), getOrder: vi.fn<PlatformRemote['getOrder']>(failure),
+    verifyBusinessPayment: vi.fn<PlatformRemote['verifyBusinessPayment']>(failure),
+    getBusinessQrImage: vi.fn<PlatformRemote['getBusinessQrImage']>(failure),
     cancelOrder: vi.fn<PlatformRemote['cancelOrder']>(failure),
     quoteRechargeBatch: vi.fn<PlatformRemote['quoteRechargeBatch']>(failure),
     getRechargeBatches: vi.fn<PlatformRemote['getRechargeBatches']>(failure),
@@ -960,4 +964,96 @@ it('collapses disabled groups by default when enabled groups exist and shows all
   expect(screen.getByText('Standard')).toBeTruthy()
   expect(screen.getByText('Grok Heavy')).toBeTruthy()
   expect(screen.getByText('Claude Max')).toBeTruthy()
+})
+
+it('shows an official-client restriction tag and guidance on antigravityOnly groups', () => {
+  const f = fixture()
+  f.account.set({ ...f.account.getSnapshot(), view: {
+    ...f.view,
+    selectedGroup: '18' as Sub2apiGroupId,
+    groups: [
+      { id: '18' as Sub2apiGroupId, name: 'Gemini科研分组', platform: 'antigravity', imageGeneration: false, antigravityOnly: true, modelCount: 1 },
+    ],
+    models: ['gemini-4-neon'],
+    modelProtocols: [{ model: 'gemini-4-neon', choice: 'auto', effective: 'google-generative-ai', transport: null }],
+  } })
+  render(<ModelSection {...f.props} />)
+  expect(screen.getByText(zh.groupAntigravityOnlyTag)).toBeTruthy()
+  expect(screen.getByText(zh.groupAntigravityOnlyHint)).toBeTruthy()
+})
+
+it('shows the HarmonyOS 6-digit Alipay transfer memo code card and copies raw digits on click', async () => {
+  const writeText = vi.fn(async () => {})
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  const f = fixture()
+  f.remote.createOrder.mockResolvedValue({ ok: true, value: { ok: true, data: {
+    id: '77' as PaymentOrderId, amount: 50, payAmount: 50, currency: 'CNY', method: 'alipay',
+    expiresAt: '2099-01-01T00:00:00Z', paymentUrl: null, qrCode: 'data:image/png;base64,abc',
+    alipayMemoCode: '482916',
+  } } })
+  render(<BillingSection {...f.props} />)
+  const amount = await screen.findByRole('spinbutton', { name: /充值金额/u })
+  fireEvent.change(amount, { target: { value: '50' } })
+  fireEvent.click(screen.getByRole('button', { name: zh.billingCreateRecharge }))
+  const memoCard = await screen.findByTestId('alipay-memo-code')
+  expect(memoCard.textContent).toContain(zh.billingHarmonyMemoBadge)
+  expect(memoCard.textContent).toContain(zh.billingHarmonyMemoTitle)
+  expect(memoCard.textContent).toContain('482')
+  expect(memoCard.textContent).toContain('916')
+  expect(memoCard.textContent).toContain(zh.billingHarmonyMemoHint)
+  fireEvent.click(memoCard)
+  await waitFor(() => { expect(writeText).toHaveBeenCalledWith('482916') })
+})
+
+it('loads original Alipay business QR image and verifies 6-digit trade suffix', async () => {
+  const f = fixture()
+  f.remote.getCheckout.mockResolvedValue({ ok: true, value: { ok: true, data: {
+    enabled: true, balanceDisabled: false, desktopPaymentExtensions: true, plans: [], balanceMultiplier: 1,
+    subscriptionExchangeRate: 0, bonusMode: 'bonus', bonusTiers: [], notice: '', help: '',
+    methods: [{ id: 'alipay_business', name: '支付宝商家收款', currency: 'CNY', minimum: 1, maximum: 5000, feeRate: 0, available: true }],
+  } } })
+  f.remote.createOrder.mockResolvedValue({ ok: true, value: { ok: true, data: {
+    id: '88' as PaymentOrderId, amount: 25, payAmount: 25, currency: 'CNY', method: 'alipay_business',
+    expiresAt: '2099-01-01T00:00:00Z', paymentUrl: null, qrCode: null,
+    businessAttemptsLeft: 3, businessQrImage: true,
+  } } })
+  f.remote.getBusinessQrImage.mockResolvedValue({ ok: true, value: { ok: true, data: 'data:image/png;base64,bizqr' } })
+  f.remote.verifyBusinessPayment
+    .mockResolvedValueOnce({ ok: true, value: { ok: true, data: {
+      id: '88' as PaymentOrderId, number: 'ORD-88', amount: 25, payAmount: 25, currency: 'CNY', status: 'PENDING',
+      kind: 'balance', method: 'alipay_business', createdAt: '2026-12-21T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z',
+      businessAttemptsLeft: 2,
+    } } })
+    .mockResolvedValueOnce({ ok: true, value: { ok: true, data: {
+      id: '88' as PaymentOrderId, number: 'ORD-88', amount: 25, payAmount: 25, currency: 'CNY', status: 'COMPLETED',
+      kind: 'balance', method: 'alipay_business', createdAt: '2026-12-21T00:00:00Z', expiresAt: '2099-01-01T00:00:00Z',
+      businessAttemptsLeft: 2,
+    } } })
+  render(<BillingSection {...f.props} />)
+  const amount = await screen.findByRole('spinbutton', { name: /充值金额/u })
+  fireEvent.change(amount, { target: { value: '25' } })
+  fireEvent.click(screen.getByRole('button', { name: zh.billingCreateRecharge }))
+  const dialog = await screen.findByRole('dialog')
+  await waitFor(() => {
+    const img = within(dialog).getByRole('img', { name: zh.billingScan })
+    expect(img.getAttribute('src')).toBe('data:image/png;base64,bizqr')
+  })
+  expect(within(dialog).queryByRole('button', { name: zh.billingLedgerCheck })).toBeNull()
+  const suffixInput = within(dialog).getByLabelText(zh.billingBusinessSuffixLabel)
+  fireEvent.change(suffixInput, { target: { value: '12a3456' } })
+  expect(suffixInput).toHaveProperty('value', '123456')
+  fireEvent.click(within(dialog).getByRole('button', { name: zh.billingBusinessVerify }))
+  await waitFor(() => { expect(dialog.textContent).toContain(zh.billingBusinessNotFound) })
+  expect(dialog.textContent).toContain('2')
+  fireEvent.click(within(dialog).getByRole('button', { name: zh.billingBusinessVerify }))
+  await waitFor(() => { expect(f.actions.refresh).toHaveBeenCalledOnce() })
+  expect(f.remote.verifyBusinessPayment).toHaveBeenLastCalledWith('88', '123456')
+})
+
+it('hides the invoice form when invoiceEnabled is false on the account view', () => {
+  const f = fixture()
+  f.account.set({ ...f.account.getSnapshot(), view: { ...f.view, invoiceEnabled: false } })
+  render(<InvoiceSection {...f.props} />)
+  expect(screen.getByText(zh.invoiceDisabled)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: zh.invoiceApply })).toBeNull()
 })

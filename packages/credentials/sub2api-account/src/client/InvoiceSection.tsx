@@ -26,7 +26,10 @@ async function evidence(file: File, kind: EvidenceFile['kind']): Promise<Evidenc
 /** @param props - Account-bound invoice queries and draft actions. @returns the invoice settings page. */
 export function InvoiceSection(props: PlatformProps) {
   const profile = props.useAccount(value => value.view?.profile)
-  return profile ? <InvoiceContent key={profile.id} {...props} /> : <PlatformLogin {...props} />
+  const invoiceEnabled = props.useAccount(value => value.view?.invoiceEnabled !== false)
+  if (!profile) return <PlatformLogin {...props} />
+  if (!invoiceEnabled) return <section className={css.section}><p role="status">{props.t('invoiceDisabled')}</p></section>
+  return <InvoiceContent key={profile.id} {...props} />
 }
 
 function InvoiceContent(props: PlatformProps) {
@@ -86,6 +89,7 @@ function InvoiceContent(props: PlatformProps) {
         {current && <p>{t('billingStatus')}：{label(current.status)} · {t('invoiceDelivery')}：{label(current.emailStatus)}</p>}
         {current?.note && <p className={css.error}>{t('invoiceNote')}：{current.note}</p>}
         <form className={css.form} onSubmit={(event) => { event.preventDefault(); if (state.quote !== null) void props.submitInvoice() }}>
+          {editable && <p role="note">{t('invoiceReceiptOnly')}</p>}
           <PlatformPanel title={t('invoiceInformation')} help={<PlatformHelp t={t} topic={t('invoiceInformation')} text={t('invoiceProcessing')} />}>
             <fieldset className={css.form} aria-label={t('invoiceInformation')} disabled={busy || !editable || uncertain}>
               <div className={css.grid}>

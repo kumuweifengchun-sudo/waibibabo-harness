@@ -221,8 +221,8 @@ export class PlatformClient {
       if (this.connectedOrigin === origin) { this.connectedOrigin = undefined; this.connections?.changed?.() }
       throw networkFailure(error, signal)
     }
-    const capabilities = ['gateways', 'subscriptions', 'usage/records', 'usage/stats', 'payment/config', 'payment/checkout-info',
-      'payment/orders', 'payment/orders/my', 'payment/orders/verify', 'payment/orders/verify-alipay-ledger',
+    const capabilities = ['check-in', 'gateways', 'subscriptions', 'usage/records', 'usage/stats', 'payment/config', 'payment/checkout-info',
+      'payment/orders', 'payment/orders/my', 'payment/orders/verify', 'payment/orders/verify-business', 'payment/orders/verify-alipay-ledger',
       'payment/recharge-batches', 'payment/recharge-batches/quote', 'invoices', 'invoices/quote']
     const missingFeature = response.status === 404 && capabilities.some(path => url.pathname === `/api/v1/desktop/${path}`)
     if (response.status === 401 || missingFeature) {
@@ -233,6 +233,8 @@ export class PlatformClient {
   }
 }
 
+const CLIENT_RESTRICTED_MESSAGE = /\b(?:antigravity_client_only|codex_client_not_allowed)\b|\bthis\s+(?:group|account)\s+(?:only\s+allows\s+(?:official\s+)?(?:antigravity|claude\s+code|codex)(?:\s+official)?\s+clients|is\s+restricted\s+to\s+(?:official\s+)?(?:antigravity|claude\s+code|codex)\s+clients)\b|\bcodex\s+clients\s+are\s+not\s+allowed\b/iu
+
 /** Classify an HTTP or embedded gateway error response into a display-safe category.
  * @param status - HTTP status code, or synthetic status for an in-body gateway error.
  * @param data - Decoded JSON payload, if available.
@@ -240,11 +242,26 @@ export class PlatformClient {
  */
 export function platformFailure(status: number, data: unknown): AccountError {
   const failure = z.object({
-    error: z.union([z.string(), z.object({ code: z.string().optional(), type: z.string().optional() })]).optional(),
+    error: z.union([
+      z.string(),
+      z.object({
+        code: z.union([z.string(), z.number()]).optional(),
+        type: z.string().optional(),
+        status: z.string().optional(),
+        message: z.string().optional(),
+      }),
+    ]).optional(),
     reason: z.string().optional(),
+    message: z.string().optional(),
     code: z.union([z.string(), z.number()]).optional() }).safeParse(data)
   const value = failure.success ? failure.data : undefined
-  const code = String(value?.reason ?? (typeof value?.error === 'string' ? value.error : value?.error?.code ?? value?.error?.type) ?? value?.code ?? '')
+  const nested = typeof value?.error === 'object' ? value.error : undefined
+  const code = String(value?.reason ?? (typeof value?.error === 'string' ? value.error : nested?.code ?? nested?.type) ?? value?.code ?? '')
+  const message = typeof nested?.message === 'string' ? nested.message : typeof value?.message === 'string' ? value.message : ''
+  if (status === 403 && (code === 'antigravity_client_only' || code === 'codex_client_not_allowed'
+    || CLIENT_RESTRICTED_MESSAGE.test(message))) {
+    return new AccountError('client-restricted')
+  }
   if (code === 'invalid_grant' || code === 'invalid_client') return new AccountError('authorization')
   if (code === 'EMAIL_EXISTS') return new AccountError('email-exists')
   if (/^(REGISTRATION_CODE_|INVITATION_CODE_)/u.test(code)) return new AccountError('registration-code')
@@ -267,6 +284,14 @@ export function platformFailure(status: number, data: unknown): AccountError {
   if (code === 'ALIPAY_LEDGER_UNAVAILABLE' || code === 'ALIPAY_LEDGER_TOO_OLD'
     || code === 'ALIPAY_LEDGER_AMBIGUOUS' || code === 'ALIPAY_LEDGER_RECEIPT_USED') return new AccountError('ledger-unavailable')
   if (code === 'ALIPAY_LEDGER_RATE_LIMITED' || code === 'CANCEL_RATE_LIMITED') return new AccountError('ledger-rate')
+  if (code === 'BUSINESS_SUFFIX_INVALID') return new AccountError('business-suffix')
+  if (code === 'BUSINESS_ATTEMPTS_EXHAUSTED') return new AccountError('business-exhausted')
+  if (code === 'BUSINESS_ORDER_INACTIVE') return new AccountError('business-inactive')
+  if (code === 'BUSINESS_AMBIGUOUS') return new AccountError('business-ambiguous')
+  if (code === 'BUSINESS_LOOKUP_FAILED') return new AccountError('business-lookup')
+  if (code === 'CHECK_IN_AUTOMATIC') return new AccountError('check-in-automatic')
+  if (code === 'CHECK_IN_DISABLED') return new AccountError('unavailable')
+  if (status === 403 && /invoicing\s+is\s+disabled/iu.test(message)) return new AccountError('invoice-disabled')
   if (code === 'PAYMENT_GATEWAY_ERROR' || code === 'WECHAT_H5_NOT_AUTHORIZED') return new AccountError('payment-gateway')
   if (status >= 500) return new AccountError('server')
   if (/captcha|turnstile/iu.test(code)) return new AccountError('captcha')

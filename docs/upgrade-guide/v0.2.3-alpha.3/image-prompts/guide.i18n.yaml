@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.3/image-prompts/guide.md
+/:
+  en: cb3f91d54eee30e5
+  zh: cb3f91d54eee30e5
+/kind-upgrade-guide-description-models-marked-as-text-only-now-receive-retained-images-and-the-llm-package-removes-its-text-only-image-helpers:
+  en: a140f0ba54811abc
+  zh: b0dac90315bac370
+/image-prompts-on-text-only-routes:
+  en: e822d25721504758
+  zh: 9015eeab2259a165
+/image-prompts-on-text-only-routes/change:
+  en: d57a2b7d5e09399b
+  zh: 391865da838f8b02
+/image-prompts-on-text-only-routes/migration:
+  en: 01e97b5cb829a709
+  zh: 6bddfeb721f866fc

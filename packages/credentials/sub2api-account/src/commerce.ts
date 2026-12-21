@@ -2,7 +2,8 @@
 import { z } from 'zod'
 import QRCode from 'qrcode'
 import { AccountError, parse } from './http.ts'
-import type { CheckoutView, OrderPage, OrderRequest, PaymentChannelId, PaymentLaunch, PaymentMethod, PaymentOrder, PaymentOrderId,
+import { imageMime } from './image-mime.ts'
+import type { CheckoutView, DailyCheckInStatus, OrderPage, OrderRequest, PaymentChannelId, PaymentLaunch, PaymentMethod, PaymentOrder, PaymentOrderId,
   PlatformPageQuery, RechargeBatch, RechargeBatchAction, RechargeBatchId, RechargeOffer, RechargeQuote, SubscriptionPlanId, SubscriptionView } from './platform-types.ts'
 
 const id = z.number().int().positive()
@@ -20,13 +21,21 @@ const checkout = z.object({ methods: z.record(z.string(), method), plans: z.arra
   balance_recharge_multiplier: money, subscription_usd_to_cny_rate: money,
   recharge_bonus_tiers: z.array(z.object({ min_amount: money, bonus_percent: money })).nullish(),
   recharge_bonus_mode: z.string().optional(), recharge_bonus_notice: z.string().optional(), help_text: z.string().optional() })
-const order = z.object({ id, out_trade_no: z.string(), amount: money, pay_amount: money, currency: z.string().optional(),
+const order = z.object({ id, out_trade_no: z.string(), alipay_memo_code: z.string().optional(),
+  business_attempts_left: z.number().int().nonnegative().optional(), amount: money, pay_amount: money, currency: z.string().optional(),
   status: z.string(), order_type: z.string(), payment_type: z.string(), created_at: z.string(), expires_at: z.string() })
 const launch = z.object({ order_id: id, amount: money, pay_amount: money, currency: z.string().optional(), expires_at: z.string(),
   pay_url: z.string().optional(), qr_code: z.string().optional(), client_secret: z.string().optional(), intent_id: z.string().optional(),
-  resume_token: z.string().optional(), out_trade_no: z.string().optional(), payment_type: z.string().optional() })
+  resume_token: z.string().optional(), out_trade_no: z.string().optional(), alipay_memo_code: z.string().optional(),
+  payment_type: z.string().optional(), business_attempts_left: z.number().int().nonnegative().optional(),
+  business_qr_image: z.boolean().optional() })
 const query = z.object({ page: z.number().int().min(1).max(100000), pageSize: z.number().int().min(1).max(100),
   status: z.string().max(40) })
+
+function normalizeAlipayMemoCode(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed && trimmed.length <= 32 ? trimmed : undefined
+}
 
 /** Read the checkout configuration and its global enable switch.
  * @param value - Checkout-info response.
@@ -105,9 +114,13 @@ export async function paymentLaunch(value: unknown, origin: string): Promise<Pay
   }
   if (data.qr_code !== undefined && data.qr_code.length > 4096) throw new AccountError('protocol')
   const qrCode = data.qr_code ? await QRCode.toDataURL(data.qr_code, { width: 256, margin: 2 }) : null
+  const alipayMemoCode = normalizeAlipayMemoCode(data.alipay_memo_code)
   return { id: String(data.order_id) as PaymentOrderId, amount: data.amount, payAmount: data.pay_amount,
     currency: data.currency ?? '', expiresAt: data.expires_at, paymentUrl, qrCode,
-    ...data.payment_type === undefined ? {} : { method: data.payment_type } }
+    ...data.payment_type === undefined ? {} : { method: data.payment_type },
+    ...alipayMemoCode === undefined ? {} : { alipayMemoCode },
+    ...data.business_attempts_left === undefined ? {} : { businessAttemptsLeft: data.business_attempts_left },
+    ...data.business_qr_image === true ? { businessQrImage: true } : {} }
 }
 
 /** Encode bounded pagination and status without accepting an account id.
@@ -135,8 +148,11 @@ export function platformId(value: string): string {
  */
 export function paymentOrder(value: unknown): PaymentOrder {
   const data = parse(order, value)
+  const alipayMemoCode = normalizeAlipayMemoCode(data.alipay_memo_code)
   return { id: String(data.id) as PaymentOrderId, number: data.out_trade_no, amount: data.amount, payAmount: data.pay_amount,
-    currency: data.currency ?? '', status: data.status, kind: data.order_type, method: data.payment_type, createdAt: data.created_at, expiresAt: data.expires_at }
+    currency: data.currency ?? '', status: data.status, kind: data.order_type, method: data.payment_type, createdAt: data.created_at, expiresAt: data.expires_at,
+    ...alipayMemoCode === undefined ? {} : { alipayMemoCode },
+    ...data.business_attempts_left === undefined ? {} : { businessAttemptsLeft: data.business_attempts_left } }
 }
 
 /** Project paginated owned orders.
@@ -246,4 +262,83 @@ export function subscriptions(value: unknown): readonly SubscriptionView[] {
   return data.subscriptions.map(row => ({ group: row.group_name, status: row.status, expiresAt: row.expires_at ?? null,
     daily: progress(row.daily_used_usd, row.daily_limit_usd), weekly: progress(row.weekly_used_usd, row.weekly_limit_usd),
     monthly: progress(row.monthly_used_usd, row.monthly_limit_usd) }))
+}
+
+/** Validate the 6-digit Alipay trade suffix used to verify business QR orders.
+ * @param value - User-entered suffix.
+ * @returns exact six ASCII digits.
+ */
+export function businessSuffix(value: string): string {
+  const trimmed = value.trim()
+  if (!/^[0-9]{6}$/u.test(trimmed)) throw new AccountError('business-suffix')
+  return trimmed
+}
+
+/** Validate an original Alipay business QR image returned by the platform and encode it as a data URL.
+ * @param bytes - Raw image payload from the authenticated desktop image endpoint.
+ * @param mime - Content-Type header reported by the server.
+ * @returns data URL preserving the original bytes without re-encoding.
+ */
+export function businessQrImageDataUrl(bytes: Uint8Array, mime: string): string {
+  if (bytes.byteLength === 0 || bytes.byteLength > 10 * 1024 * 1024) throw new AccountError('protocol')
+  const detected = imageMime(bytes)
+  if (detected === null || mime !== '' && mime !== detected) throw new AccountError('protocol')
+  return `data:${detected};base64,${Buffer.from(bytes).toString('base64')}`
+}
+
+const checkInRecord = z.object({
+  date: z.string(),
+  reward: money,
+  automatic: z.boolean().optional(),
+})
+const checkInHistory = z.object({
+  records: z.array(checkInRecord).nullable(),
+  total_reward: money,
+  longest_streak: z.number().int().nonnegative(),
+})
+const checkInStatus = z.object({
+  enabled: z.boolean(),
+  today: z.string().optional(),
+  reset_at: z.string().optional(),
+  timezone: z.string().optional(),
+  checked_in: z.boolean().optional(),
+  reward: money.optional(),
+  claimed: z.boolean().optional(),
+  auto_by_spend: z.boolean().optional(),
+  spend_threshold: money.optional(),
+  spent: money.optional(),
+  balance: money.optional(),
+  history: checkInHistory.nullish(),
+})
+
+/** Project the platform daily check-in status and optional history calendar.
+ * @param value - Daily check-in response payload.
+ * @returns validated status used by the account overview UI.
+ */
+export function dailyCheckInStatus(value: unknown): DailyCheckInStatus {
+  const data = parse(checkInStatus, value)
+  return {
+    enabled: data.enabled,
+    today: data.today ?? '',
+    resetAt: data.reset_at ?? '',
+    timezone: data.timezone ?? '',
+    checkedIn: data.checked_in ?? false,
+    reward: data.reward ?? 0,
+    claimed: data.claimed ?? false,
+    autoBySpend: data.auto_by_spend ?? false,
+    spendThreshold: data.spend_threshold ?? 0,
+    spent: data.spent ?? 0,
+    balance: data.balance ?? 0,
+    ...data.history == null ? {} : {
+      history: {
+        records: (data.history.records ?? []).map(row => ({
+          date: row.date,
+          reward: row.reward,
+          automatic: row.automatic ?? false,
+        })),
+        totalReward: data.history.total_reward,
+        longestStreak: data.history.longest_streak,
+      },
+    },
+  }
 }

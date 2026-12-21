@@ -5,7 +5,7 @@
         name: DeepSeek
         models:
           - id: deepseek-flash
-            inputModalities: [text, image]
+            inputModalities: [text]
 
 - insert:
     - id: command-attachment-request-capture

@@ -262,12 +262,12 @@ interface LlmFailure {
 
 ```ts type-equiv
 /**
- * Request price of one ordered image occurrence under one exact model route's
- * request projection. Every occurrence resolves to the pair the wire actually
- * carries: provider visual tokens for a retained image, plus the model-visible
- * text sent with or instead of it (request-preview handle, offload placeholder,
- * or text-only substitution). The caller prices `text` with its own text
- * estimator so provider pricing never fixes a text tokenization.
+ * Request price of one image occurrence on the selected model route.
+ * Each retained image contributes visual tokens and its request handle.
+ * An offloaded image contributes only the placeholder text.
+ * The caller estimates text tokens with its own tokenizer.
+ * Repeated references contribute separately even when an adapter
+ * reuses the same uploaded file.
  */
 interface LlmImageRequestPrice {
   /** Provider visual tokens for the retained request image; 0 when only text represents this occurrence. */
@@ -566,7 +566,7 @@ interface LlmModelInfo {
   name: string
   /** Optional user-facing distinction from otherwise similar models. */
   description?: string
-  /** Accepted request modalities; absent means unknown, while an explicit omission is negative capability. */
+  /** Reported request modalities for selectors and tools. Prompt uploads do not require a declared image modality. */
   inputModalities?: readonly ModelModality[]
   /**
    * Selector label advertised by catalog discovery; exact-route resolution

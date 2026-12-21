@@ -133,7 +133,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'subagent/not-resumable': { readonly childSessionId: SessionId }
     /** The supplied address or live subagent-tree identity could not be verified. */
     'subagent/unauthorized': { readonly childSessionId: SessionId }
-    /** Image admission or model image-capability refusal. */
+    /** The attachment store refused the image batch. */
     'subagent/attachment-invalid': { readonly reason: string }
     /** The child exists but its inbox cannot admit the message now. */
     'subagent/delivery-unavailable': { readonly childSessionId: SessionId }

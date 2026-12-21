@@ -49,9 +49,9 @@ export async function prepareImages(
   const messages = projectOffloadedImages(history, ref => offloadedImageText(ref, access(ref)))
   const refs = uniqueRequestImageRefs(messages)
   if (refs.length === 0) return { messages, versions }
-  const model = connection.models.find(entry => entry.id === modelId)
-  if (model?.inputModalities?.includes('image') !== true || attachments === undefined) {
-    throw new LlmError('DeepSeek Messages image input requires a vision model and attachment service', 'UNSUPPORTED_CONTENT')
+  const model = connection.models.find(entry => entry.id === modelId) ?? { id: modelId }
+  if (attachments === undefined) {
+    throw new LlmError('DeepSeek Messages image input requires the attachment service', 'UNSUPPORTED_CONTENT')
   }
   if (messages.some(message => message.role !== 'user' && message.role !== 'tool' && contentHasImage(message.content))) {
     throw new LlmError('DeepSeek Messages supports images only in user messages and tool results', 'UNSUPPORTED_CONTENT')

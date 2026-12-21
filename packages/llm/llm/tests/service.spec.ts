@@ -1293,7 +1293,7 @@ describe('LlmRuntime', () => {
     expect(dispatched).toBe('first')
   })
 
-  it('projects historical images to stable text only after the loop-visible waterfall', async () => {
+  it('keeps images through the waterfall and adapter dispatch for a text-only route', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
     const seen: GenerateOptions[] = []
@@ -1331,10 +1331,7 @@ describe('LlmRuntime', () => {
     }))
 
     expect(waterfall[0]?.messages[0]?.content).toEqual([{ type: 'image', attachment }])
-    expect(seen[0]?.messages[0]?.content).toEqual([{
-      type: 'text',
-      text: '[image omitted because this model accepts text only; attachment sha256:aaaaaaaa]',
-    }])
+    expect(seen[0]?.messages[0]?.content).toEqual([{ type: 'image', attachment }])
 
     const frozen = Object.freeze({
       provider: 'route',
@@ -1346,7 +1343,7 @@ describe('LlmRuntime', () => {
     })
     await collect(ctx.llm.stream(frozen))
     expect(Object.isFrozen(seen[1])).toBe(true)
-    expect(Object.isFrozen(seen[1]?.messages)).toBe(true)
+    expect(seen[1]?.messages).toBe(frozen.messages)
   })
 
   it('passes cancellation through exact-model resolution', async () => {

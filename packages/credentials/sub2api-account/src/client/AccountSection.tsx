@@ -1,8 +1,8 @@
 /** Account forms and balance views rendered from the Host's safe snapshot. */
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button, Input, Modal, IconUserOutlineMedium, formatCompactNumber, formatGroupedNumber } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FactoryComponentPropsOf, HostObservable, InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import type { AccountConnectionView, AccountView, MediaFeaturesView, ModelLimits, ModelProtocolChoice, ModelTransport, Sub2apiGroupId, UsageQuery } from '../types.ts'
+import type { AccountConnectionView, AccountFailure, AccountView, DailyCheckInStatus, MediaFeaturesView, ModelLimits, ModelProtocolChoice, ModelTransport, Sub2apiGroupId, UsageQuery } from '../types.ts'
 import type { PlatformResult, RegistrationId, RegistrationInput, RegistrationOptions } from '../types.ts'
 import { RegistrationForm } from './RegistrationForm.tsx'
 import { PlatformHelp, PlatformPanel } from './PlatformCommon.tsx'
@@ -19,9 +19,23 @@ export interface ClientAccountState {
   readonly usageVisible: boolean
 }
 
+/** Apply-owned daily check-in snapshot for the account page. */
+export interface CheckInState {
+  readonly data: DailyCheckInStatus | null
+  readonly loading: boolean
+  readonly claiming: boolean
+  readonly error: AccountFailure | null
+  readonly claimedAmount: number | null
+}
+
+/** @returns empty daily check-in state before the first status fetch. */
+export function initialCheckInState(): CheckInState {
+  return { data: null, loading: false, claiming: false, error: null, claimedAmount: null }
+}
+
 /** Plain account actions and a framework-bound observable. */
 export interface AccountInjected {
-  hooks: { account: HostObservable<ClientAccountState>; usage: HostObservable<UsageState> }
+  hooks: { account: HostObservable<ClientAccountState>; usage: HostObservable<UsageState>; checkIn: HostObservable<CheckInState> }
   registrationOptions: () => Promise<PlatformResult<RegistrationOptions>>
   sendRegistrationCode: (id: RegistrationId, email: string, code: string) => Promise<PlatformResult<number>>
   registerAccount: (input: RegistrationInput) => Promise<PlatformResult<null>>
@@ -38,6 +52,8 @@ export interface AccountInjected {
   showLogin: (visible: boolean) => void
   showUsage: (visible: boolean) => void
   loadUsage: (query: UsageQuery) => Promise<void>
+  loadCheckIn: (history?: boolean) => Promise<void>
+  claimCheckIn: () => Promise<void>
   setProtocol: (group: Sub2apiGroupId, model: string, protocol: ModelProtocolChoice) => Promise<void>
   setTransport: (group: Sub2apiGroupId, model: string, transport: ModelTransport) => Promise<void>
   setModelLimits: (limits: ModelLimits | null) => Promise<void>
@@ -91,9 +107,63 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
+function DailyCheckInPanel({ userId, quota, t, useCheckIn, loadCheckIn, claimCheckIn }: Pick<SharedProps, 't' | 'useCheckIn' | 'loadCheckIn' | 'claimCheckIn'> & {
+  userId: string | undefined
+  quota: (value: number) => string
+}) {
+  const state = useCheckIn(value => value)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  useEffect(() => {
+    if (userId !== undefined) void loadCheckIn(false)
+  }, [loadCheckIn, userId])
+  const data = state.data
+  if (!data?.enabled) return null
+  const history = data.history
+  return <>
+    <PlatformPanel title={t('checkInTitle')} actions={
+      <Button variant="ghost" size="sm" onClick={() => { setHistoryOpen(true); void loadCheckIn(true) }}>{t('checkInHistory')}</Button>
+    }>
+      <div className={css.checkInRow}>
+        <div className={css.checkInCopy}>
+          {data.autoBySpend
+            ? <p>{data.checkedIn
+              ? t('checkInAutoDone', { amount: quota(data.reward) })
+              : t('checkInAutoProgress', { threshold: quota(data.spendThreshold), spent: quota(data.spent) })}</p>
+            : <p>{data.checkedIn ? t('checkInRewardEarned', { amount: quota(data.reward) }) : t('checkInManualHint')}</p>}
+          {state.claimedAmount !== null && <p role="status">{t('checkInClaimedNotice', { amount: quota(state.claimedAmount) })}</p>}
+        </div>
+        {!data.autoBySpend && !data.checkedIn && <Button variant="primary" size="sm" disabled={state.claiming}
+          onClick={() => { void claimCheckIn() }}>{t(state.claiming ? 'checkInClaiming' : 'checkInAction')}</Button>}
+        {data.checkedIn && <span className={css.status}>{t('checkInDone')}</span>}
+      </div>
+      {state.error !== null && <p className={css.error} role="alert">{t(failureKeys[state.error])}</p>}
+    </PlatformPanel>
+    <Modal open={historyOpen} title={t('checkInHistory')} closeLabel={t('close')} onClose={() => { setHistoryOpen(false) }}
+      className={css.dialog ?? ''} contentClassName={css.dialogContent ?? ''}>
+      <div className={css.checkInHistory} aria-busy={state.loading}>
+        {state.error !== null && <p className={css.error} role="alert">{t(failureKeys[state.error])}</p>}
+        {history && <div className={css.metrics}>
+          <div><span>{t('checkInTotalReward')}</span><strong>{quota(history.totalReward)}</strong></div>
+          <div><span>{t('checkInLongestStreak')}</span><strong>{t('checkInStreakDays', { days: String(history.longestStreak) })}</strong></div>
+        </div>}
+        {history && (history.records.length === 0 ? <p className={css.muted}>{t('checkInHistoryEmpty')}</p> : <div className={css.checkInTable}>
+          <table aria-label={t('checkInHistory')}>
+            <thead><tr><th>{t('checkInDate')}</th><th>{t('checkInReward')}</th><th>{t('checkInMode')}</th></tr></thead>
+            <tbody>{history.records.map(record => <tr key={record.date}>
+              <td>{record.date}</td>
+              <td>+{quota(record.reward)}</td>
+              <td>{t(record.automatic ? 'checkInModeAuto' : 'checkInModeManual')}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>)}
+      </div>
+    </Modal>
+  </>
+}
+
 /** @param props - Account state, actions and product artwork renderer. @returns the sign-in form or account overview. */
-export function AccountContent({ t, useAccount, signIn, start, verify, cancel, refresh, signOut, setAccountOrigin,
-  openBilling, renderSlot, registrationOptions, sendRegistrationCode, registerAccount }: FactoryComponentPropsOf<'sub2api.account.content'>) {
+export function AccountContent({ t, useAccount, useCheckIn, signIn, start, verify, cancel, refresh, signOut, setAccountOrigin,
+  loadCheckIn, claimCheckIn, openBilling, renderSlot, registrationOptions, sendRegistrationCode, registerAccount }: FactoryComponentPropsOf<'sub2api.account.content'>) {
   const snapshot = useAccount(value => value)
   const { view, busy, failed } = snapshot
   const emailId = useId()
@@ -180,6 +250,8 @@ export function AccountContent({ t, useAccount, signIn, start, verify, cancel, r
         <SignOutButton key={view.profile?.id} busy={busy} t={t} signOut={signOut} />
       </nav>
     </PlatformPanel>}
+    {signedIn && <DailyCheckInPanel userId={view.profile?.id} quota={quota} t={t}
+      useCheckIn={useCheckIn} loadCheckIn={loadCheckIn} claimCheckIn={claimCheckIn} />}
     {!registering && view.connection && <AccountConnection key={view.connection.selected ?? 'auto'} view={view.connection}
       busy={busy || signingIn || twoFactor} t={t} setAccountOrigin={setAccountOrigin} />}
     {!registering && renderSlot('sub2api.account.network', {})}
